@@ -3,29 +3,57 @@ import { Actor, type World } from "./actor";
 import {
   BOARD_CELLS,
   drawBoardDots,
-  drawChair,
+  drawLamps,
+  drawSeatOverlay,
+  drawSofaBack,
   drawClock,
-  drawDeskDim,
   drawDeskDynamic,
   drawDeskGlow,
-  drawElevator,
+  drawElevatorBack,
+  drawElevatorDoors,
   drawPantryDynamic,
   drawRack,
   drawSky,
   drawTV,
+  drawTVGlow,
   nightFactor,
   renderStatic,
   type DeskView,
 } from "./art";
-import { BOARD, H, LAYOUT, SHELF, W, type Desk } from "./layout";
-import { drawBook, drawBubble, drawChar, drawChip, drawEnvelope, drawZs } from "./sprite";
+import { BOARD, H, LAYOUT, PUNCH_CLOCK, RACK, SHELF, SOFA_A, W, type Desk } from "./layout";
+import { drawBook, drawBubble, drawChar, drawChip, drawEnvelope, drawNote, drawUnread, drawZs } from "./sprite";
+import { hash as hashStr } from "./sprite";
+import { Cat, Vacuum, type PetWorld } from "./pets";
 
 // CONTRACT between the React app and the 2D engine; class name, constructor and these four methods are stable.
+
+export type HotspotId = "shelf" | "kiosk" | "server" | "meeting";
+export interface HotspotState {
+  label: string;
+  enabled: boolean;
+  badge?: number;
+}
 
 export interface Office2DOptions {
   /** Called when the user clicks an agent (id like "loki#1") or empty space (null). */
   onSelect(agentId: string | null): void;
+  /** Called when an enabled in-world hotspot (shelf, punch clock, server rack, team board) is clicked. */
+  onHotspot?(id: HotspotId): void;
 }
+
+const HOT_RECT: Record<HotspotId, { x: number; y: number; w: number; h: number }> = {
+  shelf: { x: 110, y: 4, w: 44, h: 48 },
+  kiosk: { x: 190, y: 6, w: 20, h: 44 },
+  server: { x: 5, y: 13, w: 26, h: 38 },
+  meeting: { x: 210, y: 2, w: 82, h: 26 },
+};
+const HOT_IDS: HotspotId[] = ["shelf", "kiosk", "server", "meeting"];
+const HOT_DEFAULT: Record<HotspotId, HotspotState> = {
+  shelf: { label: "書櫃", enabled: true },
+  kiosk: { label: "打卡機", enabled: true },
+  server: { label: "機房", enabled: true },
+  meeting: { label: "團隊（黑板）", enabled: true },
+};
 
 interface Label {
   id: string;
@@ -45,6 +73,8 @@ const BG = "#0b0e14";
 export class Office2D {
   /** Fake the local hour (0-24) for testing the day/night sky. null = real clock. */
   hourOverride: number | null = null;
+  /** true: scale by the exact canvas size (fills the height, slightly uneven pixels); false: snap to whole-number scales. */
+  exactFit = false;
 
   private ctx: CanvasRenderingContext2D | null;
   private off: HTMLCanvasElement;
@@ -53,7 +83,7 @@ export class Office2D {
   private actors = new Map<string, Actor>();
   private agents = new Map<string, SnapshotAgent>();
   private deskOf = new Map<string, number>();
-  private sofa = new Map<string, number>();
+  private sleepOf = new Map<string, { idx: number; user: string }>();
   private seen = new Map<string, number>();
   private first = true;
   private selected: string | null = null;
@@ -64,11 +94,18 @@ export class Office2D {
   private destroyed = false;
   private doorOpen = 0;
   private doorHold = 0;
+  private punchGlow = 0;
+  private overs: (() => void)[] = [];
   private view: View = { s: 1, ox: 0, oy: 0 };
   private skills = 0;
-  private lastNow = 0;
   private counts = { busy: 0, chilling: 0, sleeping: 0 };
   private errCount = 0;
+  private hot: Record<HotspotId, HotspotState> = { ...HOT_DEFAULT };
+  private hoverHot: HotspotId | null = null;
+  private facts: { text: string; at: number }[] = [];
+  private printAt = 8;
+  private cat: Cat;
+  private vac = new Vacuum();
 
   private world: World = {
     actors: this.actors,
@@ -77,23 +114,36 @@ export class Office2D {
       const i = this.deskOf.get(id);
       return i === undefined ? null : (LAYOUT.desks[i] ?? null);
     },
-    claimSofa: (id) => {
-      const have = this.sofa.get(id);
-      if (have !== undefined) return have;
-      const used = new Set(this.sofa.values());
-      for (let i = 0; i < LAYOUT.sofaSeats.length; i++) {
-        if (!used.has(i)) {
-          this.sofa.set(id, i);
-          return i;
+    claimSleep: (id, user, x, y) => {
+      const have = this.sleepOf.get(id);
+      if (have) return have.idx;
+      const used = new Set<number>();
+      for (const v of this.sleepOf.values()) used.add(v.idx);
+      let best = -1;
+      let bc = Infinity;
+      for (const sp of LAYOUT.sleepSpots) {
+        if (used.has(sp.idx)) continue;
+        let cost = Math.hypot(sp.pos.x - x, sp.pos.y - y) * 0.25 + (sp.kind === "stand" ? 1000 : 0);
+        // spread teammates apart
+        for (const [oid, v] of this.sleepOf) {
+          if (oid === id || v.user !== user) continue;
+          const o = LAYOUT.sleepSpots[v.idx]!;
+          if (Math.hypot(o.pos.x - sp.pos.x, o.pos.y - sp.pos.y) < 24) cost += 14;
+        }
+        cost += (sp.idx * 7) % 5;
+        if (cost < bc) {
+          bc = cost;
+          best = sp.idx;
         }
       }
-      return -1;
+      if (best >= 0) this.sleepOf.set(id, { idx: best, user });
+      return best;
     },
-    releaseSofa: (id) => {
-      this.sofa.delete(id);
+    releaseSleep: (id) => {
+      this.sleepOf.delete(id);
     },
     door: () => {
-      this.doorHold = 2.4;
+      this.doorHold = Math.max(this.doorHold, 1.8);
     },
   };
 
@@ -105,6 +155,32 @@ export class Office2D {
     this.octx = this.off.getContext("2d")!;
     this.octx.imageSmoothingEnabled = false;
     this.statics = renderStatic();
+    const pw: PetWorld = {
+      rand: () => Math.random(),
+      agents: () => [...this.actors.values()].filter((a) => !a.gone && !a.leaving).map((a) => ({ id: a.id, x: a.x, y: a.y })),
+      freeSpots: () => {
+        const used = new Set<number>();
+        for (const v of this.sleepOf.values()) used.add(v.idx);
+        return LAYOUT.sleepSpots.filter((sp) => sp.kind !== "stand" && !used.has(sp.idx)).map((sp) => ({ idx: sp.idx, x: sp.pos.x, y: sp.pos.y, node: sp.node }));
+      },
+      spotTaken: (idx) => {
+        for (const v of this.sleepOf.values()) if (v.idx === idx) return true;
+        return false;
+      },
+      freeDesks: () => {
+        const out: { x: number; y: number; node: string }[] = [];
+        for (const d of LAYOUT.desks) {
+          let taken = false;
+          for (const [id, i] of this.deskOf) {
+            const ag = this.agents.get(id);
+            if (i === d.idx && ag && ag.status !== "offline") taken = true;
+          }
+          if (!taken) out.push({ x: d.cx + d.w / 2 - 5, y: d.ry + 5, node: d.accessNode });
+        }
+        return out;
+      },
+    };
+    this.cat = new Cat(pw);
     canvas.addEventListener("pointermove", this.onMove);
     canvas.addEventListener("pointerdown", this.onDown);
     canvas.addEventListener("pointerleave", this.onLeave);
@@ -121,6 +197,15 @@ export class Office2D {
     } catch (e) {
       this.warn(e);
     }
+  }
+
+  /** Labels / enabled flags / badges of the in-world menu objects (Traditional Chinese labels from the app). */
+  setHotspots(state: Partial<Record<HotspotId, HotspotState>>): void {
+    for (const id of HOT_IDS) {
+      const st = state[id];
+      if (st) this.hot[id] = { label: st.label, enabled: st.enabled, badge: st.badge };
+    }
+    if (this.hoverHot && !this.hot[this.hoverHot].enabled) this.hoverHot = null;
   }
 
   /** Highlight an agent (selected from the side panel or header chips). null clears it. */
@@ -144,7 +229,6 @@ export class Office2D {
   private applySnapshot(snap: Snapshot): void {
     const list = Array.isArray(snap?.agents) ? snap.agents.filter((a) => a && typeof a.id === "string") : [];
     const now = Number.isFinite(snap?.now) ? snap.now : Date.now();
-    this.lastNow = now;
     this.skills = Array.isArray(snap?.skills) ? snap.skills.length : 0;
     const ids = new Set(list.map((a) => a.id));
 
@@ -177,7 +261,11 @@ export class Office2D {
         actor = new Actor(this.world, a);
         this.actors.set(a.id, actor);
         if (this.first) actor.teleportToGoal();
-        else this.world.door();
+        else {
+          actor.holdT = 0.9;
+          actor.needPunch = true;
+          this.world.door();
+        }
       } else actor.setAgent(a);
     }
     this.counts = counts;
@@ -195,9 +283,12 @@ export class Office2D {
       this.seen.set(key, stamp);
       if (e.ago_ms >= 5000) continue;
       const sender = this.actors.get(e.from);
+      if (e.kind === "msg" && e.to) this.actors.get(e.to)?.receiveMail();
       if (!sender) continue;
       if (e.kind === "msg") sender.enqueue("msg", e.to);
       else sender.enqueue("shelf", null);
+      this.facts.push({ text: e.kind === "msg" ? `${e.from} \u2192 ${e.to ?? "?"}` : `${e.from} @ shelf`, at: this.t });
+      if (this.facts.length > 12) this.facts.shift();
     }
     for (const [k, st] of this.seen) if (now - st > 10 * 60_000) this.seen.delete(k);
   }
@@ -243,6 +334,18 @@ export class Office2D {
     const target = this.doorHold > 0 ? 1 : 0;
     const dd = target - this.doorOpen;
     this.doorOpen += Math.sign(dd) * Math.min(Math.abs(dd), 3 * dt);
+    this.cat.update(dt);
+    this.vac.update(dt);
+    this.printAt -= dt;
+    if (this.printAt < -2.5) this.printAt = 20 + Math.random() * 25;
+    this.facts = this.facts.filter((f) => this.t - f.at < 20);
+    let punching = false;
+    for (const a of this.actors.values()) {
+      if (a.punching) punching = true;
+      if (a.leaving && a.goal && a.goal.kind === "leave" && Math.hypot(a.x - 176, a.y - 46) < 30) this.doorHold = Math.max(this.doorHold, 0.9);
+    }
+    if (punching) this.punchGlow = 1.6;
+    else if (this.punchGlow > 0) this.punchGlow -= dt;
     for (const a of [...this.actors.values()]) {
       try {
         a.update(dt);
@@ -254,7 +357,7 @@ export class Office2D {
       }
       if (a.gone) {
         this.actors.delete(a.id);
-        this.sofa.delete(a.id);
+        this.sleepOf.delete(a.id);
         if (this.hover === a.id) this.hover = null;
       }
     }
@@ -284,7 +387,7 @@ export class Office2D {
     o.drawImage(this.statics, 0, 0);
 
     drawClock(o, new Date());
-    drawElevator(o, this.doorOpen, t);
+    drawElevatorBack(o, this.doorOpen);
     let brewing = false;
     for (const a of this.actors.values()) if (a.brewing) brewing = true;
     drawPantryDynamic(o, t, brewing);
@@ -308,7 +411,9 @@ export class Office2D {
           mode = k === "work" ? "busy" : k === "deskIdle" ? "idle" : "standby";
         } else mode = "standby";
       }
+      const seatedNow = actor?.seatedDesk;
       return {
+        mail: !!actor && !offline && !!seatedNow && seatedNow.idx === desk.idx && actor.mailing,
         desk,
         owner: id,
         ownerHex: ag ? (actor?.hex ?? hexOf(ag)) : null,
@@ -316,16 +421,39 @@ export class Office2D {
         mode,
       };
     });
+    const frontViews: DeskView[] = [];
     for (const v of views) {
+      if (v.desk.face === "u") {
+        frontViews.push(v);
+        continue;
+      }
       drawDeskDynamic(o, v, t);
-      if (v.ownerOffline) drawDeskDim(o, v.desk);
     }
 
-    // actors
+    this.drawAmbient(o, t);
+    this.vac.draw(o);
+    // depth-sorted scene: actors, cat, sofa backs, elevator doors
     const labels: Label[] = [];
+    this.overs = [];
+    const items: { y: number; fn: () => void }[] = [];
+    for (const a of this.actors.values()) {
+      if (a.gone) continue;
+      items.push({ y: a.y, fn: () => this.drawActor(o, a, t, labels) });
+    }
+    // up-facing desks: screens are drawn in front of the far row's monitor backs but behind the seated agent
+    for (const v of frontViews) {
+      items.push({
+        y: v.desk.ry + 5,
+        fn: () => drawDeskDynamic(o, v, t),
+      });
+    }
+    items.push({ y: this.cat.y, fn: () => this.cat.draw(o) });
+    items.push({ y: SOFA_A.feet + 2, fn: () => drawSofaBack(o) });
+    items.push({ y: 48.9, fn: () => drawElevatorDoors(o, this.doorOpen, t) });
+    items.sort((p, q) => p.y - q.y);
+    for (const it of items) it.fn();
+    for (const fn of this.overs) fn();
     const list = [...this.actors.values()].filter((a) => !a.gone);
-    list.sort((a, b) => a.y - b.y || (a.id < b.id ? -1 : 1));
-    for (const a of list) this.drawActor(o, a, t, labels);
     // flying envelopes between chatting agents
     for (const a of list) {
       const pid = a.partnerId;
@@ -345,15 +473,19 @@ export class Office2D {
       o.fillStyle = "#0a1038";
       o.fillRect(0, 0, W, H);
       o.globalAlpha = 1;
+      drawLamps(o, nf, t);
+      drawTVGlow(o, nf, t);
       for (const v of views) if (v.mode === "busy" || v.mode === "idle") drawDeskGlow(o, v, 0.6 + 0.4 * nf);
     } else {
       for (const v of views) if (v.mode === "busy") drawDeskGlow(o, v, 0.5);
     }
 
+    this.drawHotspots(o, t);
+
     // ---- blit
     let s = Math.min(cw / W, ch / H);
     const si = Math.floor(s);
-    if (si >= 1 && s / si <= 1.2) s = si;
+    if (!this.exactFit && si >= 1 && s / si <= 1.2) s = si;
     const ox = Math.floor((cw - W * s) / 2);
     const oy = Math.floor((ch - H * s) / 2);
     this.view = { s, ox, oy };
@@ -363,6 +495,83 @@ export class Office2D {
     ctx.drawImage(this.off, 0, 0, W, H, ox, oy, Math.round(W * s), Math.round(H * s));
 
     this.drawText(ctx, labels, v2(this.view), t);
+  }
+
+  private drawHotspots(o: CanvasRenderingContext2D, t: number): void {
+    // punch clock: light, card and flash
+    const P = PUNCH_CLOCK;
+    const glow = this.punchGlow > 0;
+    o.fillStyle = glow ? "#5ee08a" : "#1f5a33";
+    o.fillRect(P.x + 7, P.y + 12, 2, 2);
+    o.fillStyle = glow ? "#6a2226" : Math.floor(t * 1.2) % 2 ? "#ff5a4a" : "#c0392b";
+    o.fillRect(P.x + 2, P.y + 12, 2, 2);
+    if (this.punchGlow > 0.9) {
+      o.globalAlpha = Math.min(0.5, (this.punchGlow - 0.9) * 0.9);
+      o.fillStyle = "#ffffff";
+      o.fillRect(P.x, P.y + 3, P.w, 21);
+      o.globalAlpha = 1;
+    }
+    if (this.hot.kiosk.enabled) {
+      o.fillStyle = "rgba(94,224,138,0.18)";
+      if (glow) o.fillRect(P.x - 2, P.y + 24, P.w + 4, 6);
+    }
+    // locked server rack
+    if (!this.hot.server.enabled) {
+      const RX = RACK.x;
+      const RY = RACK.y;
+      o.fillStyle = "rgba(8,10,20,0.45)";
+      o.fillRect(RX, RY, RACK.w, RACK.h);
+      o.fillStyle = "#10141c";
+      o.fillRect(RX + 5, RY + 11, 10, 10);
+      o.fillRect(RX + 6, RY + 6, 8, 1);
+      o.fillStyle = "#c9ced8";
+      o.fillRect(RX + 7, RY + 7, 6, 1);
+      o.fillRect(RX + 6, RY + 8, 1, 4);
+      o.fillRect(RX + 13, RY + 8, 1, 4);
+      o.fillStyle = "#f2c230";
+      o.fillRect(RX + 6, RY + 12, 8, 8);
+      o.fillStyle = "#7a5a0a";
+      o.fillRect(RX + 9, RY + 15, 2, 2);
+    }
+    for (const id of HOT_IDS) {
+      const st = this.hot[id];
+      if (!st.enabled) continue;
+      const r = HOT_RECT[id];
+      if (this.hoverHot === id) {
+        const pulse = 0.55 + 0.45 * Math.sin(t * 6);
+        o.globalAlpha = 0.35 + 0.4 * pulse;
+        o.fillStyle = "#ffffff";
+        o.fillRect(r.x, r.y, r.w, 1);
+        o.fillRect(r.x, r.y + r.h - 1, r.w, 1);
+        o.fillRect(r.x, r.y, 1, r.h);
+        o.fillRect(r.x + r.w - 1, r.y, 1, r.h);
+        o.globalAlpha = 0.12 * pulse;
+        o.fillRect(r.x, r.y, r.w, r.h);
+        o.globalAlpha = 1;
+      } else {
+        // twinkle every few seconds, staggered per object
+        const k = (t + HOT_IDS.indexOf(id) * 1.7) % 5;
+        if (k < 0.7) {
+          const sx = r.x + 3 + Math.floor(((t * 3) % 7) * (r.w - 6) / 7) ;
+          const sy = r.y + 3 + ((Math.floor(t / 5) * 5 + HOT_IDS.indexOf(id) * 3) % Math.max(4, r.h - 6));
+          o.fillStyle = "#ffffff";
+          const a = k < 0.35 ? 1 : 0;
+          o.fillRect(sx, sy, 1, 1);
+          o.fillRect(sx - 1 - a, sy, 1, 1);
+          o.fillRect(sx + 1 + a, sy, 1, 1);
+          o.fillRect(sx, sy - 1 - a, 1, 1);
+          o.fillRect(sx, sy + 1 + a, 1, 1);
+        }
+      }
+    }
+  }
+
+  private hotAt(x: number, y: number): HotspotId | null {
+    for (const id of HOT_IDS) {
+      const r = HOT_RECT[id];
+      if (this.hot[id].enabled && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return id;
+    }
+    return null;
   }
 
   private drawActor(o: CanvasRenderingContext2D, a: Actor, t: number, labels: Label[]): void {
@@ -376,18 +585,22 @@ export class Office2D {
         dir = Math.abs(dx) >= Math.abs(dy) * 0.6 ? (dx >= 0 ? "r" : "l") : dy > 0 ? "d" : "u";
       }
     }
+    if (pose === "stretch" || pose === "sleepStand") dir = "d";
     const seated = a.seatedDesk;
-    const ground = pose === "stand" || pose === "walk" || pose === "drink";
+    const ground = pose === "stand" || pose === "walk" || pose === "drink" || pose === "stretch" || pose === "sleepStand";
     const sel = this.selected === a.id;
     const hov = this.hover === a.id;
     if (a.fade < 1) o.globalAlpha = a.fade;
+    const inDoor = a.y < 48;
     if (ground || a.onSofa) {
       if (sel || hov) this.ring(o, a.x, a.y + (a.onSofa ? 4 : 0), sel);
-      if (ground) {
-        o.fillStyle = "rgba(0,0,0,0.28)";
-        o.fillRect(Math.round(a.x) - 3, Math.round(a.y), 7, 1);
-        o.fillStyle = "rgba(0,0,0,0.14)";
-        o.fillRect(Math.round(a.x) - 2, Math.round(a.y) + 1, 5, 1);
+      if (ground && !inDoor) {
+        o.fillStyle = "rgba(0,0,0,0.16)";
+        o.fillRect(Math.round(a.x) - 5, Math.round(a.y), 11, 1);
+        o.fillStyle = "rgba(0,0,0,0.3)";
+        o.fillRect(Math.round(a.x) - 4, Math.round(a.y), 9, 1);
+        o.fillStyle = "rgba(0,0,0,0.2)";
+        o.fillRect(Math.round(a.x) - 3, Math.round(a.y) + 1, 7, 1);
       }
     } else if (sel || hov) this.ring(o, a.x, a.y + 4, sel);
     const dim = a.status === "offline" ? 0.5 : 1;
@@ -401,20 +614,24 @@ export class Office2D {
       raised,
       alpha: dim,
     });
-    if (seated) drawChair(o, seated.cx, seated.ry, false);
+    if (seated) drawSeatOverlay(o, seated);
     o.globalAlpha = 1;
 
+    this.overs.push(() => {
     // head top (logical y) per pose
     let headTop = a.y - 12;
-    if (pose === "type" || pose === "sitIdle" || pose === "sleepDesk") headTop = a.y - 10;
+    if (pose === "type" || pose === "sitIdle") headTop = a.y - (a.seatedDesk && a.seatedDesk.face === "d" ? 10 : 9);
+    else if (pose === "sleepBack" || pose === "sleepSide") headTop = a.y - 9;
     else if (pose === "sleepSofa") headTop = a.y - 7;
+    else if (pose === "sleepLie") headTop = a.y - 5;
     if (a.look.style === 2) headTop -= 1;
     let cur = headTop - 2;
-    if (a.sleeping) drawZs(o, a.x, headTop, t);
+    if (a.sleeping) drawZs(o, a.x + (hashStr(a.id) % 3), headTop, t + (hashStr(a.id) % 7), this.counts.sleeping > 5 ? 1 : 3);
+    if (a.sipping) drawNote(o, a.x + 6, headTop + 2, a.anim);
     const bub = a.bubble;
     if (bub) {
       drawBubble(o, a.x, cur + 1, bub, a.anim);
-      cur -= bub === "bang" ? 11 : 9;
+      cur -= bub === "bang" ? 11 : bub === "think" ? 11 : 9;
     }
     if (a.browsing) {
       drawBook(o, a.x, cur - 7, a.anim);
@@ -424,10 +641,17 @@ export class Office2D {
       drawEnvelope(o, a.x - 3, cur - 5 + Math.sin(a.anim * 8));
       cur -= 8;
     }
-    drawChip(o, a.x, cur - 9, a.status, a.anim);
-    if (a.unread > 0) drawEnvelope(o, a.x + 6, cur - 7);
-    cur -= 10;
+    if (seated && !bub) {
+      // seated typists: badges sit beside the head so pods stay readable
+      drawChip(o, a.x + 10, headTop, a.status, a.anim, false);
+      if (a.unread > 0) drawUnread(o, a.x - 10, headTop, a.anim, false);
+    } else if (!(a.sleeping && this.counts.sleeping > 4)) {
+      drawChip(o, a.x, cur - 13, a.status, a.anim);
+      if (a.unread > 0) drawUnread(o, a.x + 11, cur - 13, a.anim);
+      cur -= 14;
+    } else cur -= 2;
     labels.push({ id: a.id, x: a.x, top: cur, hex: a.hex });
+    });
   }
 
   private ring(o: CanvasRenderingContext2D, x: number, y: number, selected: boolean): void {
@@ -444,13 +668,43 @@ export class Office2D {
     }
   }
 
+  private drawAmbient(o: CanvasRenderingContext2D, t: number): void {
+    // water cooler bubbles
+    for (let k = 0; k < 3; k++) {
+      const ph = (t * 0.9 + k / 3) % 1;
+      o.fillStyle = "rgba(255,255,255,0.85)";
+      o.fillRect(14 + k * 3, 184 - Math.round(ph * 6), 1, 1);
+    }
+    // plant leaves sway
+    for (const [px, py] of [[176, 180], [156, 36], [203, 108]] as const) {
+      const sw = Math.round(Math.sin(t * 1.6 + px) * 1.5);
+      o.fillStyle = "#8be09a";
+      o.fillRect(px + sw, py, 1, 1);
+      o.fillRect(px - 4 - sw, py + 3, 1, 1);
+      o.fillStyle = "#1f7a38";
+      o.fillRect(px + 3 + sw, py + 4, 1, 1);
+    }
+    // printer paper
+    if (this.printAt < 0 && this.printAt > -2.5) {
+      const p = -this.printAt / 2.5;
+      const h = Math.min(5, Math.round(p * 8));
+      o.fillStyle = "#ffffff";
+      o.fillRect(33, 177 - h, 9, h);
+      o.fillStyle = "#8a93a6";
+      if (h > 2) o.fillRect(106, 176 - h + 2, 5, 1);
+      if (Math.floor(t * 6) % 2) {
+        o.fillStyle = "#5ee08a";
+        o.fillRect(114, 179, 2, 1);
+      }
+    }
+  }
+
   private drawText(ctx: CanvasRenderingContext2D, labels: Label[], v: View, t: number): void {
     const { s, ox, oy } = v;
     const dpr = window.devicePixelRatio || 1;
-    const fs = Math.max(8 * dpr, Math.min(13 * dpr, Math.round(s * 3.2)));
+    const fs = Math.max(10 * dpr, Math.min(15 * dpr, Math.round(s * 3.8)));
+    const mono = "ui-monospace, Menlo, Consolas, monospace";
     ctx.textBaseline = "middle";
-    ctx.textAlign = "center";
-    ctx.font = `bold ${fs}px ui-monospace, Menlo, Consolas, monospace`;
     const cw = this.canvas.width;
     const outline = (txt: string, x: number, y: number, color: string): void => {
       ctx.lineWidth = Math.max(2, fs * 0.28);
@@ -461,45 +715,144 @@ export class Office2D {
       ctx.fillText(txt, x, y);
     };
 
-    // board numbers + labels
+    // board: counts
     const names = ["busy", "chill", "zzz"];
     const vals = [this.counts.busy, this.counts.chilling, this.counts.sleeping];
-    const small = Math.max(7 * dpr, fs * 0.78);
+    const small = Math.max(7 * dpr, fs * 0.72);
+    ctx.textAlign = "left";
     for (let i = 0; i < 3; i++) {
       const c = BOARD_CELLS[i]!;
-      ctx.font = `bold ${fs}px ui-monospace, Menlo, Consolas, monospace`;
-      ctx.textAlign = "left";
-      outline(String(vals[i]), ox + (c.x + 7) * s, oy + (c.y + 2.6) * s, "#ffffff");
-      ctx.font = `${small}px ui-monospace, Menlo, Consolas, monospace`;
+      ctx.font = `bold ${fs * 0.9}px ${mono}`;
+      outline(String(vals[i]), ox + (c.x + 6.5) * s, oy + (c.y + 2.6) * s, "#ffffff");
+      ctx.font = `${small}px ${mono}`;
       ctx.fillStyle = "#8b99b5";
-      ctx.fillText(names[i]!, ox + (c.x - 1) * s, oy + (BOARD.y + 15.5) * s);
+      ctx.fillText(names[i]!, ox + (c.x + 12.5) * s, oy + (c.y + 2.6) * s);
     }
+    // board: recent facts (ids only)
+    const recent = this.facts.slice(-4);
+    ctx.font = `${Math.max(7 * dpr, fs * 0.8)}px ${mono}`;
+    recent.forEach((f, i) => {
+      const age = t - f.at;
+      ctx.globalAlpha = Math.max(0, Math.min(1, (20 - age) / 5));
+      ctx.fillStyle = f.text.includes("shelf") ? "#f6e7b4" : "#9ad0ff";
+      ctx.fillText(f.text, ox + (BOARD.x + 31) * s, oy + (BOARD.y + 2.8 + i * 4.8) * s);
+    });
+    ctx.globalAlpha = 1;
     ctx.textAlign = "center";
-    ctx.font = `bold ${small}px ui-monospace, Menlo, Consolas, monospace`;
+    ctx.font = `bold ${small}px ${mono}`;
     outline(`SKILLS ${this.skills}`, ox + (SHELF.x + SHELF.w / 2) * s, oy + (SHELF.y + 3.5) * s, "#f6e7b4");
 
-    // name tags
-    ctx.font = `bold ${fs}px ui-monospace, Menlo, Consolas, monospace`;
-    ctx.textAlign = "center";
-    const order = labels.slice().sort((a, b) => Number(a.id === this.selected) - Number(b.id === this.selected));
-    for (const l of order) {
-      const sel = l.id === this.selected;
-      const hov = l.id === this.hover;
-      const w = ctx.measureText(l.id).width + fs * 0.8;
-      const h = fs * 1.35;
+    // hotspot badges
+    for (const id of HOT_IDS) {
+      const st = this.hot[id];
+      const r = HOT_RECT[id];
+      if (st.enabled && st.badge && st.badge > 0) {
+        const bx = ox + (r.x + r.w - 2) * s;
+        const by = oy + (r.y + 3) * s;
+        const rad = fs * 0.75;
+        ctx.fillStyle = "#ef4444";
+        ctx.beginPath();
+        ctx.arc(bx, by, rad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = Math.max(1, dpr);
+        ctx.stroke();
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `bold ${fs * 0.85}px ${mono}`;
+        ctx.textAlign = "center";
+        ctx.fillText(st.badge > 99 ? "99+" : String(st.badge), bx, by + 0.5);
+      }
+    }
+
+    // punch clock time
+    {
+      const P = PUNCH_CLOCK;
+      const d = new Date();
+      const tx = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      ctx.font = `bold ${Math.max(6 * dpr, 3.1 * s)}px ${mono}`;
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#5ee08a";
+      ctx.fillText(Math.floor(t * 1) % 2 ? tx : tx.replace(":", " "), ox + (P.x + 5.5) * s, oy + (P.y + 7.6) * s);
+    }
+    // name tags: greedy vertical stacking, selected/hovered placed first and drawn last
+    ctx.font = `bold ${fs}px ${mono}`;
+    const h = fs * 1.4;
+    const pad = fs * 0.8;
+    interface Placed { l: Label; cx: number; cy: number; w: number; ax: number; ay: number; moved: boolean }
+    const prio = (l: Label): number => (l.id === this.selected ? 2 : l.id === this.hover ? 1 : 0);
+    const sorted = labels.slice().sort((a, b) => prio(b) - prio(a) || b.top - a.top);
+    const placed: Placed[] = [];
+    // crowd control: in a dense cluster (> 6 agents within a 40x40 logical area) only hovered/selected agents keep their id tag
+    const crowded = (l: Label): boolean => {
+      if (prio(l) > 0) return false;
+      let n = 0;
+      for (const o2 of labels) if (Math.abs(o2.x - l.x) <= 20 && Math.abs(o2.top - l.top) <= 20) n++;
+      return n > 6;
+    };
+    for (const l of sorted) {
+      if (crowded(l)) continue;
+      const w = ctx.measureText(l.id).width + pad;
       let cx = ox + l.x * s;
       cx = Math.max(w / 2 + 1, Math.min(cw - w / 2 - 1, cx));
-      const cy = Math.max(h / 2 + 1, oy + l.top * s - h * 0.6);
-      ctx.fillStyle = sel ? "rgba(255,255,255,0.95)" : "rgba(12,16,26,0.82)";
-      roundRect(ctx, cx - w / 2, cy - h / 2, w, h, h * 0.3);
-      ctx.fill();
-      ctx.lineWidth = Math.max(1, dpr);
-      ctx.strokeStyle = sel ? l.hex : hov ? "#ffffff" : l.hex;
-      ctx.stroke();
-      ctx.fillStyle = sel ? "#0c101a" : "#f1f5ff";
-      ctx.fillText(l.id, cx, cy + 0.5);
+      const ay = oy + l.top * s;
+      let cy = ay - h * 0.6;
+      let moved = false;
+      for (let k = 0; k < 8; k++) {
+        const hit = placed.find((p) => Math.abs(p.cx - cx) < (p.w + w) / 2 + 2 && Math.abs(p.cy - cy) < h + 1);
+        if (!hit) break;
+        cy = hit.cy - h - 4;
+        moved = true;
+      }
+      cy = Math.max(h / 2 + 1, cy);
+      placed.push({ l, cx, cy, w, ax: ox + l.x * s, ay, moved });
     }
-    void t;
+    for (const p of placed) {
+      if (!p.moved) continue;
+      ctx.strokeStyle = "rgba(230,236,255,0.6)";
+      ctx.lineWidth = Math.max(1, dpr);
+      ctx.beginPath();
+      ctx.moveTo(p.cx, p.cy + h / 2);
+      ctx.lineTo(p.ax, p.ay);
+      ctx.stroke();
+    }
+    for (const p of placed.slice().reverse()) {
+      const sel = p.l.id === this.selected;
+      const hov = p.l.id === this.hover;
+      ctx.fillStyle = sel ? "rgba(255,255,255,0.97)" : "rgba(12,16,26,0.86)";
+      roundRect(ctx, p.cx - p.w / 2, p.cy - h / 2, p.w, h, h * 0.3);
+      ctx.fill();
+      ctx.lineWidth = Math.max(1, dpr) * (sel ? 2 : 1);
+      ctx.strokeStyle = hov && !sel ? "#ffffff" : p.l.hex;
+      ctx.stroke();
+      ctx.fillStyle = sel ? "#0c101a" : "#f4f7ff";
+      ctx.fillText(p.l.id, p.cx, p.cy + 0.5);
+    }
+
+    // hotspot hover label chips: above the agent tags
+    for (const id of HOT_IDS) {
+      const st = this.hot[id];
+      const r = HOT_RECT[id];
+      if (this.hoverHot === id && st.enabled) {
+        ctx.font = `bold ${fs * 1.1}px ui-sans-serif, system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif`;
+        ctx.textAlign = "center";
+        const w = ctx.measureText(st.label).width + fs * 1.2;
+        const h = fs * 1.9;
+        const bob = Math.sin(t * 5) * fs * 0.15;
+        const cx = Math.max(w / 2 + 2, Math.min(cw - w / 2 - 2, ox + (r.x + r.w / 2) * s));
+        let cy = oy + (r.y - 3) * s - h / 2 + bob;
+        if (cy < h / 2 + 2) cy = oy + (r.y + r.h + 4) * s + h / 2 + bob;
+        ctx.fillStyle = "rgba(255,255,255,0.97)";
+        roundRect(ctx, cx - w / 2, cy - h / 2, w, h, h * 0.4);
+        ctx.fill();
+        ctx.strokeStyle = "#3b82f6";
+        ctx.lineWidth = Math.max(1.5, dpr * 1.5);
+        ctx.stroke();
+        ctx.fillStyle = "#101828";
+        ctx.fillText(st.label, cx, cy + 1);
+        ctx.font = `bold ${fs}px ${mono}`;
+      }
+    }
+
   }
 
   // ------------------------------------------------------------ pointer
@@ -530,7 +883,8 @@ export class Office2D {
     try {
       const p = this.toLogical(ev);
       this.hover = this.pick(p.x, p.y);
-      this.canvas.style.cursor = this.hover ? "pointer" : "";
+      this.hoverHot = this.hover ? null : this.hotAt(p.x, p.y);
+      this.canvas.style.cursor = this.hover || this.hoverHot ? "pointer" : "";
     } catch (e) {
       this.warn(e);
     }
@@ -540,6 +894,13 @@ export class Office2D {
     try {
       const p = this.toLogical(ev);
       const id = this.pick(p.x, p.y);
+      if (!id) {
+        const h = this.hotAt(p.x, p.y);
+        if (h) {
+          this.opts.onHotspot?.(h);
+          return;
+        }
+      }
       this.selected = id;
       this.opts.onSelect(id);
     } catch (e) {
@@ -549,6 +910,7 @@ export class Office2D {
 
   private onLeave = (): void => {
     this.hover = null;
+    this.hoverHot = null;
     this.canvas.style.cursor = "";
   };
 }

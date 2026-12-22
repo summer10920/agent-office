@@ -35,6 +35,8 @@ const USERS: [string, number][] = [
   ["dan", 3],
   ["eve", 3],
   ["fay", 3],
+  ["gus", 4],
+  ["hal", 4],
 ];
 const wantN = Number(q.get("n") ?? 9);
 const STATUSES: Status[] = ["busy", "chilling", "sleeping", "offline"];
@@ -91,6 +93,11 @@ function msg(from?: string, to?: string): void {
   const f = agents.find((a) => a.id === from) ?? pick(on);
   const t = agents.find((a) => a.id === to) ?? pick(on.filter((a) => a.id !== f.id));
   events.push({ kind: "msg", from: f.id, to: t.id, ago_ms: 0, at: Date.now() });
+  t.unread += 1;
+  setTimeout(() => {
+    t.unread = Math.max(0, t.unread - 1);
+    push();
+  }, 9000);
   push();
 }
 function shelf(from?: string): void {
@@ -112,6 +119,10 @@ function btn(label: string, fn: () => void): void {
 for (const s of STATUSES) btn(`sel -> ${s}`, () => selected && setStatus(selected, s));
 btn("msg random", () => msg());
 btn("msg sel->random", () => selected && msg(selected));
+btn("msg -> chilling", () => {
+  const c = agents.filter((a) => a.status === "chilling");
+  if (c.length) msg(undefined, pick(c).id);
+});
 btn("shelf random", () => shelf());
 btn("shelf sel", () => selected && shelf(selected));
 btn("all sleep", () => { agents.forEach((a) => (a.status = "sleeping")); push(); });

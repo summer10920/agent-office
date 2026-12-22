@@ -5,11 +5,7 @@ import { Ctx } from "./ctx";
 import { Login } from "./Login";
 import { Onboarding } from "./Onboarding";
 import { OfficeView } from "./OfficeView";
-import { AgentsView } from "./AgentsView";
-import { SkillsView } from "./SkillsView";
-import { AdminView } from "./AdminView";
 
-type Tab = "office" | "agents" | "skills" | "admin";
 interface Toast { id: number; msg: string; kind: "error" | "ok" }
 
 export function App() {
@@ -17,7 +13,6 @@ export function App() {
   const [me, setMe] = useState<MeResponse | null>(null);
   const [loggedOut, setLoggedOut] = useState(false);
   const [booting, setBooting] = useState(true);
-  const [tab, setTab] = useState<Tab>("office");
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const toast = useCallback((msg: string, kind: "error" | "ok" = "error") => {
@@ -62,14 +57,6 @@ export function App() {
   const ctx = { me, reloadMe, toast };
   if (me.needs_onboarding) return <Ctx.Provider value={ctx}><Onboarding />{toastArea}</Ctx.Provider>;
 
-  const user = me.user;
-  const tabs: { id: Tab; label: string }[] = [
-    { id: "office", label: "辦公室" },
-    { id: "agents", label: "我的 agent" },
-    { id: "skills", label: "書櫃" },
-    ...(user.is_admin ? [{ id: "admin" as Tab, label: "管理" }] : []),
-  ];
-
   const logout = async () => {
     try {
       await api("/auth/logout", { method: "POST" });
@@ -79,26 +66,7 @@ export function App() {
 
   return (
     <Ctx.Provider value={ctx}>
-      <header className="app-header">
-        <h1>Agent Office</h1>
-        <nav aria-label="主要功能">
-          {tabs.map((t) => (
-            <button key={t.id} className={`tab ${tab === t.id ? "active" : ""}`} aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
-              {t.label}
-            </button>
-          ))}
-        </nav>
-        <div className="who">
-          <span>{user.user_name}</span>
-          <button onClick={logout}>登出</button>
-        </div>
-      </header>
-      <main className="app-main">
-        {tab === "office" && <OfficeView />}
-        {tab === "agents" && <AgentsView />}
-        {tab === "skills" && <SkillsView />}
-        {tab === "admin" && user.is_admin && <AdminView />}
-      </main>
+      <OfficeView onLogout={logout} />
       {toastArea}
     </Ctx.Provider>
   );

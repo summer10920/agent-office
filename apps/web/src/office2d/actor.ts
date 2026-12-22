@@ -8,6 +8,8 @@ import {
   ELEV_NODE,
   LAYOUT,
   OVERFLOW_NODES,
+  PUNCH_NODE,
+  nid,
   SPOTS,
   WANDER_NODES,
   nodePos,
@@ -24,7 +26,6 @@ export type ActKind =
   | "work"
   | "stand"
   | "sleep"
-  | "sleepDesk"
   | "sleepStand"
   | "coffee"
   | "snack"
@@ -33,6 +34,8 @@ export type ActKind =
   | "chat"
   | "tv"
   | "deskIdle"
+  | "mail"
+  | "punch"
   | "leave";
 
 export interface Goal {
@@ -42,16 +45,16 @@ export interface Goal {
   face: Dir;
   dur: number;
   desk?: Desk;
-  sofa?: number;
+  sleep?: number;
 }
 
 export interface World {
   actors: Map<string, Actor>;
   rand(): number;
   deskOf(id: string): Desk | null;
-  /** index of the claimed sofa seat or -1 when the sofa is full */
-  claimSofa(id: string): number;
-  releaseSofa(id: string): void;
+  /** index of the claimed lounge spot or -1 when every spot is taken */
+  claimSleep(id: string, user: string, x: number, y: number): number;
+  releaseSleep(id: string): void;
   door(): void;
 }
 
@@ -99,9 +102,18 @@ export class Actor {
   intr: Intr | null = null;
   queue: Intr[] = [];
   alertT = 0;
+  waitT = 0;
+  stretchT = 0;
   alertFrom: string | null = null;
 
   leaving = false;
+  /** seconds to wait inside the elevator for the doors to open */
+  holdT = 0;
+  /** walk to the punch clock before the next routine goal (arrival / departure) */
+  needPunch = false;
+  /** mail arrived: go to the own desk and read it */
+  mailWant = false;
+  mailT = 0;
   gone = false;
   /** 0..1 fade while stepping into the elevator */
   fade = 1;
@@ -127,7 +139,7 @@ export class Actor {
   get seatedDesk(): Desk | null {
     const g = this.goal;
     if (!g || !g.desk || this.moving || !this.atGoal || this.intr) return null;
-    if (g.kind === "work" || g.kind === "deskIdle" || g.kind === "sleepDesk") return g.desk;
+    if (g.kind === "work" || g.kind === "deskIdle" || g.kind === "mail") return g.desk;
     return null;
   }
 
@@ -138,7 +150,21 @@ export class Actor {
 
   get sleeping(): boolean {
     const g = this.goal;
-    return !!g && (g.kind === "sleep" || g.kind === "sleepDesk" || g.kind === "sleepStand") && this.atGoal && !this.moving && !this.intr;
+    return !!g && (g.kind === "sleep" || g.kind === "sleepStand") && this.atGoal && !this.moving && !this.intr && this.stretchT <= 0;
+  }
+
+  get punching(): boolean {
+    return !!this.goal && this.goal.kind === "punch" && this.atGoal && !this.moving;
+  }
+
+  /** reading mail at the own desk (or a waiting envelope while seated) */
+  get mailing(): boolean {
+    const d = this.seatedDesk;
+    return !!d && (this.unread > 0 || this.mailWant) && this.status !== "sleeping";
+  }
+
+  get sipping(): boolean {
+    return !!this.goal && this.goal.kind === "coffee" && this.sub === "drink" && this.atGoal && !this.moving && !this.intr;
   }
 
   get brewing(): boolean {
@@ -146,6 +172,7 @@ export class Actor {
   }
 
   get pose(): Pose {
+    if (this.stretchT > 0) return "stretch";
     if (this.moving) return "walk";
     const g = this.goal;
     if (!g || !this.atGoal || this.intr) return "stand";
@@ -154,11 +181,15 @@ export class Actor {
         return g.desk ? "type" : "stand";
       case "deskIdle":
         return "sitIdle";
-      case "sleepDesk":
-        return "sleepDesk";
-      case "sleep":
+      case "mail":
+        return g.desk ? "type" : "stand";
+      case "sleep": {
+        const sp = g.sleep !== undefined ? LAYOUT.sleepSpots[g.sleep] : undefined;
+        if (!sp) return "sleepStand";
+        return sp.pose === "back" ? "sleepBack" : sp.pose === "side" ? "sleepSide" : sp.pose === "lie" ? "sleepLie" : sp.pose === "front" ? "sleepSofa" : "sleepStand";
+      }
       case "sleepStand":
-        return "sleepSofa";
+        return "sleepStand";
       case "coffee":
         return this.sub === "drink" ? "drink" : "stand";
       case "snack":
@@ -169,8 +200,9 @@ export class Actor {
   }
 
   /** talking bubble type shown over the head */
-  get bubble(): "dots" | "bang" | null {
+  get bubble(): "dots" | "bang" | "think" | null {
     if (this.alertT > 0) return "bang";
+    if (this.waitT > 0 && !this.intr) return "think";
     if (this.intr && this.intr.kind === "msg" && this.intr.phase === "talk") return "dots";
     if (this.goal && this.goal.kind === "chat" && this.atGoal && !this.moving && !this.intr && Math.floor(this.anim * 0.7) % 3 !== 2) return "dots";
     return null;
@@ -191,16 +223,47 @@ export class Actor {
   // ------------------------------------------------------------ lifecycle
 
   setAgent(a: SnapshotAgent): void {
+    const prevUnread = this.unread;
     this.unread = a.unread;
     this.user = a.user;
     this.n = a.n;
     if (a.status !== this.status) this.setStatus(a.status);
+    else if (a.unread > 0 && prevUnread === 0) this.receiveMail();
+  }
+
+  /** a mail arrived: awake agents hurry to their own desk and read it; sleepers do not wake up */
+  receiveMail(): void {
+    if (this.leaving || this.gone) return;
+    if (this.status !== "busy" && this.status !== "chilling") return;
+    if (!this.world.deskOf(this.id)) return;
+    this.alertT = Math.max(this.alertT, 1.2);
+    this.alertFrom = null;
+    this.mailWant = true;
+    this.mailT = 0;
+    if (this.intr || this.status === "busy") return;
+    const g = this.goal;
+    if (g && g.kind === "mail") return;
+    this.pickMail();
+  }
+
+  private pickMail(): void {
+    const desk = this.world.deskOf(this.id);
+    if (!desk) return;
+    this.item = null;
+    this.setGoal({ kind: "mail", node: desk.seatNode, dest: desk.seat, face: desk.face, dur: Infinity, desk });
   }
 
   setStatus(s: Status): void {
     const prev = this.status;
     this.status = s;
-    if (prev === "sleeping" && s !== "sleeping") this.world.releaseSofa(this.id);
+    if (prev === "sleeping" && s !== "sleeping") {
+      if (s !== "offline" && this.atGoal && !this.moving && !this.intr) {
+        this.stretchT = 1.1;
+        this.alertT = 1.1;
+        this.alertFrom = null;
+      }
+      this.world.releaseSleep(this.id);
+    }
     if (s === "offline") {
       this.beginLeave();
       return;
@@ -210,6 +273,7 @@ export class Actor {
     this.atGoal = false;
     this.item = null;
     this.sub = "";
+    if (s === "sleeping") this.mailWant = false;
   }
 
   private beginLeave(): void {
@@ -217,10 +281,12 @@ export class Actor {
     this.intr = null;
     this.queue = [];
     this.alertT = 0;
-    this.world.releaseSofa(this.id);
+    this.world.releaseSleep(this.id);
     this.goal = null;
     this.atGoal = false;
     this.item = null;
+    this.needPunch = true;
+    this.mailWant = false;
   }
 
   /** place directly at the destination (first snapshot): no elevator parade */
@@ -246,9 +312,8 @@ export class Actor {
 
   // ------------------------------------------------------------ goals
 
-  private reserve(node: string): Vec {
+  private reserve(node: string, offs: number[] = [0, -9, 9, -18, 18, -27, 27, -36, 36]): Vec {
     const base = nodePos(node);
-    const offs = [0, -9, 9, -18, 18, -27, 27];
     for (const o of offs) {
       const px = Math.max(6, Math.min(314, base.x + o));
       let clash = false;
@@ -290,15 +355,23 @@ export class Actor {
 
   private pickGoal(): void {
     const w = this.world;
+    if (this.needPunch) {
+      this.needPunch = false;
+      const g = this.mkGoal("punch", PUNCH_NODE, "u", 1.4, false);
+      // queue in a short line to the left of the clock instead of stacking
+      g.dest = this.reserve(PUNCH_NODE, [0, -8, -16, -24, -32]);
+      this.setGoal(g);
+      return;
+    }
     if (this.leaving) {
       this.setGoal({ kind: "leave", node: ELEV_NODE, dest: nodePos(ELEV_NODE), face: "u", dur: 0 });
-      this.path.push({ x: ELEV_DOOR_POS.x, y: ELEV_DOOR_POS.y });
+      this.path.push({ x: ELEV_DOOR_POS.x, y: ELEV_DOOR_POS.y - 2 });
       return;
     }
     const desk = w.deskOf(this.id);
     switch (this.status) {
       case "busy": {
-        if (desk) this.setGoal({ kind: "work", node: desk.seatNode, dest: desk.seat, face: "u", dur: Infinity, desk });
+        if (desk) this.setGoal({ kind: "work", node: desk.seatNode, dest: desk.seat, face: desk.face, dur: Infinity, desk });
         else {
           const node = OVERFLOW_NODES[hash(this.id) % OVERFLOW_NODES.length]!;
           this.setGoal(this.mkGoal("stand", node, "u", Infinity, true));
@@ -306,15 +379,12 @@ export class Actor {
         return;
       }
       case "sleeping": {
-        const s = w.claimSofa(this.id);
-        if (s >= 0) {
-          const node = LAYOUT.sofaSeatNodes[s]!;
-          this.setGoal({ kind: "sleep", node, dest: LAYOUT.sofaSeats[s]!, face: "d", dur: Infinity, sofa: s });
-        } else if (desk) {
-          this.setGoal({ kind: "sleepDesk", node: desk.seatNode, dest: desk.seat, face: "u", dur: Infinity, desk });
+        const idx = w.claimSleep(this.id, this.user, this.x, this.y);
+        const sp = idx >= 0 ? LAYOUT.sleepSpots[idx] : undefined;
+        if (sp) {
+          this.setGoal({ kind: "sleep", node: sp.node, dest: sp.pos, face: sp.face, dur: Infinity, sleep: idx });
         } else {
-          const node = OVERFLOW_NODES[hash(this.id) % OVERFLOW_NODES.length]!;
-          this.setGoal(this.mkGoal("sleepStand", node, "d", Infinity, true));
+          this.setGoal(this.mkGoal("sleepStand", nid(250, 129), "d", Infinity, true));
         }
         return;
       }
@@ -324,6 +394,10 @@ export class Actor {
   }
 
   private pickChill(desk: Desk | null): void {
+    if (desk && (this.unread > 0 || this.mailWant)) {
+      this.pickMail();
+      return;
+    }
     const opts: [ActKind, number][] = [
       ["coffee", 3],
       ["snack", 1.3],
@@ -366,7 +440,7 @@ export class Actor {
         this.setGoal(this.mkGoal("tv", SPOTS.tv.node, "d", this.rnd(4, 7), true));
         break;
       case "deskIdle":
-        if (desk) this.setGoal({ kind: "deskIdle", node: desk.seatNode, dest: desk.seat, face: "u", dur: this.rnd(4, 8), desk });
+        if (desk) this.setGoal({ kind: "deskIdle", node: desk.seatNode, dest: desk.seat, face: desk.face, dur: this.rnd(4, 8), desk });
         break;
       default:
         this.setGoal(this.mkGoal("wander", pick(WANDER_NODES), pick<Dir>(["l", "r", "d"]), this.rnd(3, 6), true));
@@ -393,6 +467,9 @@ export class Actor {
         this.subT = 1.2;
         this.item = null;
         break;
+      case "mail":
+        this.mailT = 0;
+        break;
       case "leave":
         this.gone = true;
         this.world.door();
@@ -406,7 +483,12 @@ export class Actor {
 
   update(dt: number): void {
     this.anim += dt;
+    if (this.holdT > 0) {
+      this.holdT -= dt;
+      return;
+    }
     if (this.alertT > 0) this.alertT -= dt;
+    if (this.waitT > 0) this.waitT -= dt;
     if (!this.intr && this.queue.length > 0 && !this.leaving) {
       const nx = this.queue.shift()!;
       this.beginIntr(nx);
@@ -421,12 +503,13 @@ export class Actor {
         this.frame ^= 1;
       }
     } else this.frameT = 0;
-    if (this.leaving && this.goal && this.goal.kind === "leave") {
-      this.fade = this.y < 49 ? Math.max(0, (this.y - 43) / 6) : 1;
-    }
   }
 
   private updateGoal(dt: number): void {
+    if (this.stretchT > 0) {
+      this.stretchT -= dt;
+      return;
+    }
     if (!this.goal) {
       this.pickGoal();
       if (!this.goal) return;
@@ -437,6 +520,16 @@ export class Actor {
       this.atGoal = true;
       this.onArrive();
       if (this.gone) return;
+    }
+    if (g.kind === "mail") {
+      this.mailT += dt;
+      if (this.mailT >= 6 && this.unread === 0) {
+        this.mailWant = false;
+        this.goal = null;
+        this.atGoal = false;
+        this.pickGoal();
+      }
+      return;
     }
     // sub phases
     if (g.kind === "coffee" && this.sub === "brew") {
@@ -494,6 +587,7 @@ export class Actor {
   }
 
   private endIntr(): void {
+    if (this.intr && this.intr.kind === "msg" && this.intr.phase === "talk") this.waitT = 7;
     this.intr = null;
     this.goal = null;
     this.atGoal = false;

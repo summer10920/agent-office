@@ -3,12 +3,14 @@
 import {
   BOARD,
   CLOCK,
-  DESK_COLS,
-  DESK_ROWS,
   ELEVATOR,
   H,
+  LAYOUT,
+  PODS,
+  PUNCH_CLOCK,
+  RACK,
   SHELF,
-  SOFA,
+  SOFA_A,
   W,
   WINDOWS,
   type Desk,
@@ -121,7 +123,7 @@ export function renderStatic(): HTMLCanvasElement {
     for (let i = 0; i < 4; i++) ctx.fillRect(w.x + 3 + i, w.y + 10 - i * 2, 1, 1);
     for (let k = 0; k < 6; k++) {
       ctx.fillRect(w.x + 4 + k, w.y + 9 - k, 2, 1);
-      ctx.fillRect(w.x + 22 + k, w.y + 9 - k, 2, 1);
+      ctx.fillRect(w.x + w.w - 8 + k, w.y + 9 - k, 2, 1);
     }
     // curtains
     rect(ctx, w.x - 5, w.y - 3, 4, w.h + 6, "#9b4d5e");
@@ -130,7 +132,8 @@ export function renderStatic(): HTMLCanvasElement {
     rect(ctx, w.x + w.w + 4, w.y - 3, 1, w.h + 6, "#7a3a49");
   }
 
-  // ---- wall clock face
+  // ---- wall clock face (top right)
+  disc(ctx, CLOCK.x, CLOCK.y, CLOCK.r + 2, "#6b4226");
   disc(ctx, CLOCK.x, CLOCK.y, CLOCK.r + 1, "#2a2f42");
   disc(ctx, CLOCK.x, CLOCK.y, CLOCK.r, "#f4f1ea");
   for (let i = 0; i < 12; i++) {
@@ -138,16 +141,16 @@ export function renderStatic(): HTMLCanvasElement {
     rect(ctx, Math.round(CLOCK.x + Math.sin(a) * (CLOCK.r - 1.5)), Math.round(CLOCK.y - Math.cos(a) * (CLOCK.r - 1.5)), 1, 1, "#2a2f42");
   }
 
-  // ---- bookshelf (skill shelf)
+  // ---- bookshelf (skill shelf), compact two-row unit
   rect(ctx, SHELF.x, SHELF.y, SHELF.w, SHELF.h + 2, "#5b3d22");
   rect(ctx, SHELF.x + 2, SHELF.y + 2, SHELF.w - 4, SHELF.h - 2, "#33220f");
   const bookCols = ["#c0392b", "#2980b9", "#27ae60", "#f1c40f", "#8e44ad", "#e67e22", "#16a085", "#ecf0f1", "#d35498"];
-  for (let s = 0; s < 3; s++) {
-    const baseY = SHELF.y + 12 + s * 11;
+  for (let s = 0; s < 4; s++) {
+    const baseY = SHELF.y + 9 + s * 8;
     let x = SHELF.x + 3;
     while (x < SHELF.x + SHELF.w - 5) {
       const bw = 2 + Math.floor(r() * 2);
-      const bh = 6 + Math.floor(r() * 4);
+      const bh = 4 + Math.floor(r() * 4);
       const col = bookCols[Math.floor(r() * bookCols.length)]!;
       if (r() < 0.1) {
         x += 3;
@@ -159,19 +162,26 @@ export function renderStatic(): HTMLCanvasElement {
       if (r() < 0.4) rect(ctx, x, baseY - Math.floor(bh / 2), bw, 1, "#f5e9b8");
       x += bw;
     }
-    rect(ctx, SHELF.x + 2, baseY + 1, SHELF.w - 4, 2, "#7a5230");
-    rect(ctx, SHELF.x + 2, baseY + 3, SHELF.w - 4, 1, "#3a2616");
+    rect(ctx, SHELF.x + 2, baseY + 1, SHELF.w - 4, 1, "#7a5230");
+    rect(ctx, SHELF.x + 2, baseY + 2, SHELF.w - 4, 1, "#3a2616");
   }
   rect(ctx, SHELF.x - 1, SHELF.y - 1, SHELF.w + 2, 2, "#7a5230");
-  // trophy on top
-  rect(ctx, SHELF.x + 6, SHELF.y - 5, 4, 3, "#f2c230");
-  rect(ctx, SHELF.x + 7, SHELF.y - 2, 2, 1, "#c99a14");
-  rect(ctx, SHELF.x + 5, SHELF.y - 1, 6, 1, "#7a5230");
-  // little plant on top
-  rect(ctx, SHELF.x + 44, SHELF.y - 4, 5, 3, "#a0552e");
-  rect(ctx, SHELF.x + 43, SHELF.y - 8, 3, 4, "#3fa34d");
-  rect(ctx, SHELF.x + 46, SHELF.y - 7, 3, 3, "#58c065");
+  rect(ctx, SHELF.x + 4, SHELF.y - 5, 4, 3, "#f2c230");
+  rect(ctx, SHELF.x + 5, SHELF.y - 2, 2, 1, "#c99a14");
+  rect(ctx, SHELF.x + 3, SHELF.y - 1, 6, 1, "#7a5230");
+  rect(ctx, SHELF.x + 26, SHELF.y - 4, 5, 3, "#a0552e");
+  rect(ctx, SHELF.x + 25, SHELF.y - 8, 3, 4, "#3fa34d");
+  rect(ctx, SHELF.x + 28, SHELF.y - 7, 3, 3, "#58c065");
   rect(ctx, SHELF.x - 1, SHELF.y + SHELF.h + 2, SHELF.w + 2, 2, "rgba(0,0,0,0.22)");
+  // wall frames around the shelf
+  const frame = (x: number, y: number, w: number, h: number, a: string, b: string): void => {
+    rect(ctx, x - 1, y - 1, w + 2, h + 2, "#e4dcc8");
+    rect(ctx, x, y, w, h, a);
+    rect(ctx, x, y + Math.floor(h / 2), w, Math.ceil(h / 2), b);
+    rect(ctx, x + 1, y + 1, 2, 2, "#fff3a8");
+  };
+  frame(109, 14, 4, 12, "#7ab6e6", "#3f8a5a");
+  frame(153, 14, 4, 16, "#e5484d", "#7a2f3c");
 
   // ---- pantry wall: backsplash, counter, appliances
   rect(ctx, 206, 30, 52, 11, "#cfd6e2");
@@ -242,99 +252,41 @@ export function renderStatic(): HTMLCanvasElement {
   rect(ctx, 294, 60, 18, 2, "#aab2c2");
   rect(ctx, 206, 62, 106, 2, "rgba(0,0,0,0.16)");
 
-  // ---- board panel
+  // ---- team board panel (live counts + the interactive team hotspot)
   rect(ctx, BOARD.x - 2, BOARD.y - 2, BOARD.w + 4, BOARD.h + 4, "#7a5230");
   rect(ctx, BOARD.x - 1, BOARD.y - 1, BOARD.w + 2, BOARD.h + 2, "#a37a48");
   rect(ctx, BOARD.x, BOARD.y, BOARD.w, BOARD.h, "#141b2b");
-  rect(ctx, BOARD.x, BOARD.y + 11, BOARD.w, 1, "#26324b");
+  rect(ctx, BOARD.x + 28, BOARD.y + 1, 1, BOARD.h - 2, "#26324b");
 
-  // ---- desks (static part) + chairs
-  const deskR = rng(99);
-  for (const ry of DESK_ROWS) {
-    for (const cx of DESK_COLS) {
-      rect(ctx, cx - 11, ry + 10, 24, 2, "rgba(0,0,0,0.2)");
-      rect(ctx, cx - 12, ry, 24, 8, "#c8a06c");
-      rect(ctx, cx - 12, ry, 24, 1, "#dcb784");
-      rect(ctx, cx - 12, ry + 8, 24, 2, "#8d6a3e");
-      rect(ctx, cx - 12, ry + 8, 1, 2, "#6d4f2c");
-      rect(ctx, cx + 11, ry + 8, 1, 2, "#6d4f2c");
-      // keyboard + mouse
-      rect(ctx, cx - 4, ry + 3, 8, 3, "#2c3242");
-      rect(ctx, cx - 3, ry + 4, 6, 1, "#4a526a");
-      rect(ctx, cx + 7, ry + 3, 2, 3, "#2c3242");
-      const k = deskR();
-      if (k < 0.35) {
-        rect(ctx, cx - 10, ry + 2, 2, 3, "#f4f1ea");
-        rect(ctx, cx - 10, ry + 2, 2, 1, "#6b4226");
-      } else if (k < 0.6) {
-        rect(ctx, cx - 11, ry + 2, 4, 5, "#f5f0dc");
-        rect(ctx, cx - 11, ry + 3, 4, 1, "#cfc7a2");
-      } else if (k < 0.75) {
-        rect(ctx, cx + 9, ry + 1, 2, 4, "#3fa34d");
-        rect(ctx, cx + 9, ry + 5, 2, 2, "#a0552e");
-      }
-      drawChair(ctx, cx, ry, false);
-    }
-  }
+  drawWorkZone(ctx);
 
-  // ---- lounge
-  rect(ctx, 204, 148, 100, 48, "#2e6a73");
-  rect(ctx, 204, 148, 100, 2, "#e0c27a");
-  rect(ctx, 204, 194, 100, 2, "#e0c27a");
-  rect(ctx, 204, 148, 2, 48, "#e0c27a");
-  rect(ctx, 302, 148, 2, 48, "#e0c27a");
-  for (let y = 154; y < 190; y += 6) for (let x = 210 + ((y / 6) % 2) * 4; x < 298; x += 8) rect(ctx, x, y, 2, 2, "#3f8a94");
-  // sofa
-  rect(ctx, SOFA.x, SOFA.y + 18, SOFA.w, 2, "rgba(0,0,0,0.25)");
-  rect(ctx, SOFA.x, SOFA.y, SOFA.w, 9, "#8a3b4a");
-  rect(ctx, SOFA.x, SOFA.y, SOFA.w, 1, "#b05468");
-  rect(ctx, SOFA.x + 3, SOFA.y + 8, SOFA.w - 6, 10, "#a24a5c");
-  for (let i = 1; i < 4; i++) rect(ctx, SOFA.x + 3 + i * 12, SOFA.y + 8, 1, 10, "#7a2f3c");
-  rect(ctx, SOFA.x, SOFA.y + 2, 4, 16, "#7a2f3c");
-  rect(ctx, SOFA.x + SOFA.w - 4, SOFA.y + 2, 4, 16, "#7a2f3c");
-  rect(ctx, SOFA.x, SOFA.y + 2, 4, 2, "#99404f");
-  rect(ctx, SOFA.x + SOFA.w - 4, SOFA.y + 2, 4, 2, "#99404f");
-  rect(ctx, SOFA.x + 2, SOFA.y + 18, 3, 2, "#3a2a20");
-  rect(ctx, SOFA.x + SOFA.w - 5, SOFA.y + 18, 3, 2, "#3a2a20");
-  // coffee table
-  rect(ctx, 228, 182, 30, 7, "#8d6a3e");
-  rect(ctx, 228, 182, 30, 2, "#b08850");
-  rect(ctx, 230, 189, 2, 2, "#5a4428");
-  rect(ctx, 254, 189, 2, 2, "#5a4428");
-  rect(ctx, 232, 183, 5, 3, "#f5f0dc");
-  rect(ctx, 232, 183, 5, 1, "#e5484d");
-  rect(ctx, 248, 182, 3, 3, "#f4f1ea");
-  rect(ctx, 248, 182, 3, 1, "#6b4226");
-  // armchair
-  rect(ctx, 283, 174, 16, 2, "rgba(0,0,0,0.22)");
-  rect(ctx, 283, 158, 16, 8, "#3f7a52");
-  rect(ctx, 283, 158, 16, 1, "#58a070");
-  rect(ctx, 283, 165, 3, 10, "#2f6140");
-  rect(ctx, 296, 165, 3, 10, "#2f6140");
-  rect(ctx, 286, 166, 10, 8, "#4c9566");
-  // plant
-  rect(ctx, 300, 176, 8, 2, "rgba(0,0,0,0.22)");
-  rect(ctx, 300, 168, 8, 8, "#a0552e");
-  rect(ctx, 300, 168, 8, 1, "#c06a3a");
-  for (const [lx, ly, lr, lc] of [
-    [304, 158, 4, "#2f8f46"],
-    [301, 162, 3, "#3fa34d"],
-    [307, 161, 3, "#3fa34d"],
-    [304, 154, 3, "#58c065"],
-    [309, 165, 2, "#2f8f46"],
-  ] as const)
-    disc(ctx, lx, ly, lr, lc);
+  drawPunchClock(ctx);
+
+  drawLoungeStatic(ctx);
 
   // ---- bottom-left decoration
-  // server rack
-  rect(ctx, 10, 195, 18, 2, "rgba(0,0,0,0.22)");
-  rect(ctx, 10, 172, 16, 24, "#2b2f3a");
-  rect(ctx, 10, 172, 16, 1, "#4a5062");
-  for (let i = 0; i < 5; i++) {
-    rect(ctx, 12, 175 + i * 4, 12, 3, "#1a1d26");
-    rect(ctx, 13, 176 + i * 4, 5, 1, "#3a4052");
+  // server rack: tall unit on the floor against the top wall, same depth as the bookshelf
+  {
+    const RX = RACK.x;
+    const RY = RACK.y;
+    const RW = RACK.w;
+    const RH = RACK.h;
+    rect(ctx, RX - 1, RY + RH + 1, RW + 2, 2, "rgba(0,0,0,0.22)");
+    rect(ctx, RX, RY, RW, RH + 2, "#2b2f3a");
+    rect(ctx, RX + 2, RY + 2, RW - 4, RH - 2, "#14171f");
+    rect(ctx, RX - 1, RY - 1, RW + 2, 2, "#4a5062");
+    for (let i = 0; i < 6; i++) {
+      const y = RY + 3 + i * 5;
+      rect(ctx, RX + 3, y, RW - 6, 4, "#232838");
+      rect(ctx, RX + 3, y, RW - 6, 1, "#3a4052");
+      rect(ctx, RX + 4, y + 2, 6, 1, "#3a4052");
+      rect(ctx, RX + RW - 6, y + 1, 2, 2, "#10141c");
+    }
+    rect(ctx, RX, RY + RH, RW, 2, "#1d2030");
   }
   // water cooler
+  ctx.save();
+  ctx.translate(-46, 0);
   rect(ctx, 56, 196, 14, 2, "rgba(0,0,0,0.2)");
   rect(ctx, 57, 184, 12, 12, "#d6dae3");
   rect(ctx, 57, 184, 12, 1, "#fff");
@@ -343,7 +295,10 @@ export function renderStatic(): HTMLCanvasElement {
   rect(ctx, 60, 188, 3, 2, "#2563c9");
   rect(ctx, 64, 188, 3, 2, "#e5484d");
   rect(ctx, 61, 192, 5, 2, "#8a93a6");
+  ctx.restore();
   // printer table
+  ctx.save();
+  ctx.translate(-72, 0);
   rect(ctx, 102, 196, 20, 2, "rgba(0,0,0,0.2)");
   rect(ctx, 100, 184, 20, 12, "#8d6a3e");
   rect(ctx, 100, 184, 20, 2, "#b08850");
@@ -352,6 +307,7 @@ export function renderStatic(): HTMLCanvasElement {
   rect(ctx, 104, 176, 12, 2, "#f5f0dc");
   rect(ctx, 104, 182, 12, 2, "#2b2f3a");
   rect(ctx, 114, 179, 2, 1, "#5ee08a");
+  ctx.restore();
   // big plants
   const bigPlant = (x: number, y: number): void => {
     rect(ctx, x - 7, y + 1, 14, 2, "rgba(0,0,0,0.2)");
@@ -363,18 +319,358 @@ export function renderStatic(): HTMLCanvasElement {
     disc(ctx, x, y - 20, 3, "#58c065");
   };
   bigPlant(176, 196);
-  bigPlant(142, 196);
+  // supply corner: filing cabinets, recycling bin
+  const bigCabinet = (x: number, y: number): void => {
+    rect(ctx, x, y + 14, 9, 1, "rgba(0,0,0,0.25)");
+    rect(ctx, x, y, 9, 14, "#8a93a6");
+    rect(ctx, x, y, 9, 1, "#c9ced8");
+    for (let j = 0; j < 3; j++) {
+      rect(ctx, x + 1, y + 2 + j * 4, 7, 3, "#a3acbd");
+      rect(ctx, x + 3, y + 3 + j * 4, 3, 1, "#3a4156");
+    }
+  };
+  ctx.save();
+  ctx.translate(-72, 0);
+  bigCabinet(126, 182);
+  bigCabinet(135, 182);
+  bigCabinet(144, 182);
+  rect(ctx, 125, 196, 29, 1, "rgba(0,0,0,0.18)");
+  rect(ctx, 156, 196, 11, 1, "rgba(0,0,0,0.2)");
+  rect(ctx, 157, 185, 9, 11, "#3b6fb0");
+  rect(ctx, 157, 185, 9, 2, "#5b8fd0");
+  rect(ctx, 159, 189, 5, 4, "#cfe3f7");
+  rect(ctx, 161, 190, 1, 2, "#3b6fb0");
+  ctx.restore();
+  // long wooden bench with cushions and a floor lamp on the bottom wall (decoration only)
+  rect(ctx, 107, 196, 46, 2, "rgba(0,0,0,0.2)");
+  rect(ctx, 108, 186, 44, 4, "#a8794a");
+  rect(ctx, 108, 186, 44, 1, "#c99a66");
+  rect(ctx, 108, 190, 44, 2, "#7d5a34");
+  rect(ctx, 110, 192, 3, 4, "#5b3d22");
+  rect(ctx, 147, 192, 3, 4, "#5b3d22");
+  rect(ctx, 112, 183, 8, 4, "#3fb0b8");
+  rect(ctx, 112, 183, 8, 1, "#7fd6dc");
+  rect(ctx, 124, 183, 8, 4, "#e8738f");
+  rect(ctx, 124, 183, 8, 1, "#f5a3b8");
+  rect(ctx, 136, 183, 8, 4, "#f2c230");
+  rect(ctx, 136, 183, 8, 1, "#ffe27a");
+  rect(ctx, 160, 196, 5, 1, "#3a2a20");
+  rect(ctx, 162, 182, 1, 14, "#5a4a3a");
+  rect(ctx, 159, 177, 7, 5, "#ffd88a");
+  rect(ctx, 159, 177, 7, 1, "#fff0c0");
   // wall-side poster boards near the floor are skipped; left wall planter
   rect(ctx, 0, 44, 3, 156, "rgba(0,0,0,0.12)");
 
   return c;
 }
 
-export function drawChair(ctx: Ctx, cx: number, ry: number, dim: boolean): void {
-  rect(ctx, cx - 1, ry + 17, 3, 1, "#1d2030");
-  rect(ctx, cx - 6, ry + 12, 12, 5, dim ? "#2a2f45" : "#3b4260");
-  rect(ctx, cx - 6, ry + 12, 12, 1, dim ? "#3a4060" : "#5b6590");
-  rect(ctx, cx - 6, ry + 16, 12, 1, "#262b40");
+const CHAIR = "#3b4260";
+
+function drawPunchClock(ctx: Ctx): void {
+  const P = PUNCH_CLOCK;
+  rect(ctx, P.x + 1, P.y + 24, P.w, 1, "rgba(0,0,0,0.2)");
+  rect(ctx, P.x, P.y + 3, P.w, 21, "#3a4156");
+  rect(ctx, P.x, P.y + 3, P.w, 1, "#6a7699");
+  rect(ctx, P.x, P.y + 23, P.w, 1, "#232838");
+  rect(ctx, P.x + 1, P.y + 5, 9, 5, "#0b1a14");
+  rect(ctx, P.x + 1, P.y + 5, 9, 1, "#1d3a2c");
+  rect(ctx, P.x + 2, P.y + 12, 2, 2, "#5a1a1d");
+  rect(ctx, P.x + 7, P.y + 12, 2, 2, "#17331f");
+  rect(ctx, P.x + 3, P.y + 15, 5, 4, "#f4f1ea");
+  rect(ctx, P.x + 3, P.y + 16, 5, 1, "#3b82f6");
+  rect(ctx, P.x + 2, P.y + 18, 7, 2, "#10141c");
+  rect(ctx, P.x + 4, P.y + 21, 3, 1, "#ffcf5a");
+  rect(ctx, P.x, P.y + 26, P.w, 7, "#6b4a2b");
+  rect(ctx, P.x, P.y + 26, P.w, 1, "#8d6a3e");
+  rect(ctx, P.x + 1, P.y + 27, 2, 4, "#e5484d");
+  rect(ctx, P.x + 4, P.y + 27, 2, 4, "#3b82f6");
+  rect(ctx, P.x + 7, P.y + 27, 2, 4, "#3fb950");
+  rect(ctx, P.x, P.y + 30, P.w, 2, "#4a3420");
+}
+
+/** what covers a seated agent: the chair back (u) or the desk with the monitor back (d). */
+export function drawSeatOverlay(ctx: Ctx, d: Desk): void {
+  if (d.face === "u") {
+    rect(ctx, d.cx - 1, d.ry + 17, 3, 1, "#1d2030");
+    rect(ctx, d.cx - 6, d.ry + 12, 12, 5, CHAIR);
+    rect(ctx, d.cx - 6, d.ry + 12, 12, 1, "#5b6590");
+    rect(ctx, d.cx - 6, d.ry + 16, 12, 1, "#262b40");
+  } else drawDeskFront(ctx, d);
+}
+
+function drawDeskFront(ctx: Ctx, d: Desk): void {
+  const { cx, ry, w } = d;
+  const x0 = cx - w / 2;
+  rect(ctx, x0 + 1, ry + 9, w, 2, "rgba(0,0,0,0.2)");
+  rect(ctx, x0, ry, w, 7, "#c8a06c");
+  rect(ctx, x0, ry, w, 1, "#dcb784");
+  rect(ctx, x0, ry + 7, w, 2, "#8d6a3e");
+  // back of a 16:9 monitor (14x8) with a small stand foot
+  rect(ctx, cx - 3, ry + 6, 6, 1, "#1a1d26");
+  rect(ctx, cx - 7, ry - 2, 14, 8, "#2a2f3c");
+  rect(ctx, cx - 7, ry - 2, 14, 1, "#454d63");
+  rect(ctx, cx - 7, ry + 5, 14, 1, "#1f232f");
+  rect(ctx, cx - 3, ry + 1, 6, 2, "#232733");
+  rect(ctx, x0 - 1, ry + 8, w + 2, 2, "#4a6f86");
+  rect(ctx, x0 - 1, ry + 8, w + 2, 1, "#7ea4bd");
+}
+
+export function drawDeskStatic(ctx: Ctx, d: Desk, r: () => number): void {
+  const { cx, ry, w } = d;
+  const x0 = cx - w / 2;
+  const k = r();
+  if (d.face === "u") {
+    rect(ctx, x0 + 1, ry + 10, w, 2, "rgba(0,0,0,0.2)");
+    rect(ctx, x0, ry - 4, w, 4, "#c8a06c");
+    rect(ctx, x0, ry, w, 8, "#c8a06c");
+    rect(ctx, x0, ry, w, 1, "#dcb784");
+    rect(ctx, x0, ry + 8, w, 2, "#8d6a3e");
+    if (!LAYOUT.desks.some((o) => o !== d && o.ry === d.ry && o.cx === cx - w)) rect(ctx, x0, ry + 8, 1, 2, "#6d4f2c");
+    if (!LAYOUT.desks.some((o) => o !== d && o.ry === d.ry && o.cx === cx + w)) rect(ctx, x0 + w - 1, ry + 8, 1, 2, "#6d4f2c");
+    rect(ctx, cx - 4, ry + 3, 8, 3, "#2c3242");
+    rect(ctx, cx - 3, ry + 4, 6, 1, "#4a526a");
+    rect(ctx, cx + 6, ry + 3, 2, 3, "#2c3242");
+    if (k < 0.3) {
+      rect(ctx, x0 + 2, ry + 2, 2, 3, "#f4f1ea");
+      rect(ctx, x0 + 2, ry + 2, 2, 1, "#6b4226");
+    } else if (k < 0.5) {
+      rect(ctx, x0 + 1, ry + 2, 4, 4, "#fde68a");
+      rect(ctx, x0 + 2, ry + 3, 2, 1, "#d8b84a");
+    } else if (k < 0.7) {
+      rect(ctx, x0 + w - 4, ry + 1, 2, 4, "#3fa34d");
+      rect(ctx, x0 + w - 4, ry + 5, 2, 2, "#a0552e");
+    } else if (k < 0.85) {
+      rect(ctx, x0 + w - 5, ry + 1, 1, 5, "#8a93a6");
+      rect(ctx, x0 + w - 6, ry + 0, 3, 1, "#ffd36a");
+    }
+    drawSeatOverlay(ctx, d);
+  } else {
+    rect(ctx, cx - 6, ry - 9, 12, 4, CHAIR);
+    rect(ctx, cx - 6, ry - 9, 12, 1, "#5b6590");
+    drawDeskFront(ctx, d);
+    if (k < 0.35) {
+      rect(ctx, x0 + 2, ry + 1, 2, 3, "#f4f1ea");
+      rect(ctx, x0 + 2, ry + 1, 2, 1, "#6b4226");
+    } else if (k < 0.6) {
+      rect(ctx, x0 + w - 5, ry + 1, 4, 4, "#fde68a");
+    } else if (k < 0.8) {
+      rect(ctx, x0 + w - 4, ry - 2, 2, 4, "#3fa34d");
+      rect(ctx, x0 + w - 4, ry + 2, 2, 2, "#a0552e");
+    }
+  }
+}
+
+function plantAt(ctx: Ctx, x: number, y: number): void {
+  rect(ctx, x - 5, y + 1, 11, 2, "rgba(0,0,0,0.2)");
+  rect(ctx, x - 3, y - 6, 7, 7, "#a0552e");
+  rect(ctx, x - 3, y - 6, 7, 1, "#c06a3a");
+  disc(ctx, x, y - 11, 4, "#2f8f46");
+  disc(ctx, x - 2, y - 9, 3, "#3fa34d");
+  disc(ctx, x + 3, y - 9, 2, "#3fa34d");
+  disc(ctx, x, y - 14, 2, "#58c065");
+}
+
+/** carpeted work zone with six-seat tables */
+function drawWorkZone(ctx: Ctx): void {
+  const r = rng(99);
+  // carpet tiles
+  for (let y = 52; y < 164; y += 8) {
+    for (let x = 4; x < 188; x += 8) rect(ctx, x, y, 8, 8, ((x - 4) / 8 + (y - 52) / 8) % 2 ? "#667191" : "#6d789a");
+  }
+  rect(ctx, 4, 52, 184, 1, "#4c5676");
+  rect(ctx, 4, 163, 184, 1, "#4c5676");
+  rect(ctx, 4, 52, 1, 112, "#4c5676");
+  rect(ctx, 187, 52, 1, 112, "#4c5676");
+  // aisle runner (lighter strip) along the top aisle
+  rect(ctx, 5, 48, 182, 3, "rgba(255,255,255,0.05)");
+  // ceiling light panels
+  for (const lx of [33, 113]) for (const ly of [72, 128]) {
+    rect(ctx, lx, ly, 46, 10, "rgba(255,255,255,0.05)");
+    rect(ctx, lx + 1, ly + 1, 44, 8, "rgba(255,255,255,0.04)");
+  }
+  // pods: back-to-back desks with divider panels
+  PODS.forEach((p, i) => {
+    const w = p.cols * 22;
+    rect(ctx, p.px - 4, p.py - 2, w + 8, 44, i % 2 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.07)");
+    rect(ctx, p.px - 4, p.py - 2, w + 8, 1, "rgba(255,255,255,0.08)");
+  });
+  for (const d of LAYOUT.desks) drawDeskStatic(ctx, d, r);
+  // soft boundaries and furniture between the pods
+  plantAt(ctx, 156, 47);
+  // doormat in front of the elevator
+  rect(ctx, 164, 47, 24, 3, "#6b2f35");
+  rect(ctx, 165, 48, 22, 1, "#8a4a50");
+}
+
+function drawLoungeStatic(ctx: Ctx): void {
+  // big rug
+  rect(ctx, 198, 114, 120, 84, "#2e6a73");
+  rect(ctx, 198, 114, 120, 2, "#e0c27a");
+  rect(ctx, 198, 196, 120, 2, "#e0c27a");
+  rect(ctx, 198, 114, 2, 84, "#e0c27a");
+  rect(ctx, 316, 114, 2, 84, "#e0c27a");
+  for (let y = 120; y < 192; y += 6) for (let x = 204 + (((y - 120) / 6) % 2) * 4; x < 312; x += 8) rect(ctx, x, y, 2, 2, "#3f8a94");
+  rect(ctx, 204, 120, 108, 1, "#7bc0c8");
+  // TV unit: 16:9 screen, thin bezel, stand and a low media console (screen faces the sofas)
+  rect(ctx, 226, 117, 62, 2, "rgba(0,0,0,0.22)");
+  rect(ctx, 226, 111, 62, 6, "#6b4a2b");
+  rect(ctx, 226, 111, 62, 1, "#8d6a3e");
+  rect(ctx, 226, 116, 62, 1, "#4a3420");
+  rect(ctx, 228, 101, 9, 10, "#2b2f3a");
+  rect(ctx, 230, 103, 5, 3, "#14161c");
+  rect(ctx, 230, 107, 5, 3, "#14161c");
+  rect(ctx, 277, 101, 9, 10, "#2b2f3a");
+  rect(ctx, 279, 103, 5, 3, "#14161c");
+  rect(ctx, 279, 107, 5, 3, "#14161c");
+  rect(ctx, 239, 90, 36, 20, "#0c0e13");
+  rect(ctx, 239, 90, 36, 1, "#3a4156");
+  rect(ctx, 254, 110, 6, 1, "#2b2f3a");
+  rect(ctx, 250, 111, 14, 1, "#3a4156");
+  rect(ctx, 231, 112, 4, 3, "#f5f0dc");
+  rect(ctx, 278, 112, 4, 3, "#3fa34d");
+  // coffee table in the middle between the sofa and the TV
+  rect(ctx, 240, 145, 38, 2, "rgba(0,0,0,0.2)");
+  rect(ctx, 240, 134, 38, 11, "#8d6a3e");
+  rect(ctx, 240, 134, 38, 3, "#b08850");
+  rect(ctx, 240, 143, 38, 2, "#6d4f2c");
+  rect(ctx, 245, 137, 7, 4, "#f5f0dc");
+  rect(ctx, 245, 137, 7, 1, "#e5484d");
+  rect(ctx, 255, 138, 3, 3, "#f4f1ea");
+  rect(ctx, 255, 138, 3, 1, "#6b4226");
+  rect(ctx, 261, 138, 3, 3, "#f4f1ea");
+  rect(ctx, 261, 138, 3, 1, "#6b4226");
+  rect(ctx, 268, 136, 6, 5, "#3b82f6");
+  rect(ctx, 268, 136, 6, 1, "#9ad0ff");
+  // L-shaped sectional in the bottom-right corner (backrest is a depth-sorted overlay)
+  {
+    const S = SOFA_A;
+    const f = S.feet;
+    rect(ctx, S.x, f + 9, S.w, 3, "rgba(0,0,0,0.25)");
+    rect(ctx, S.x, f - 12, 4, 20, "#7a2f3c");
+    rect(ctx, S.x, f - 12, 4, 2, "#99404f");
+    rect(ctx, S.x + 4, f - 10, 64, 14, "#a24a5c");
+    rect(ctx, S.x + 4, f - 10, 64, 1, "#c0687a");
+    for (const sx of [243, 257, 272]) rect(ctx, sx, f - 10, 1, 14, "#7a2f3c");
+    // return side along the right edge (seats face left)
+    rect(ctx, 294, 138, 16, 52, "#7a2f3c");
+    rect(ctx, 294, 138, 16, 2, "#99404f");
+    rect(ctx, 296, 142, 10, 38, "#a24a5c");
+    rect(ctx, 296, 142, 10, 1, "#c0687a");
+    rect(ctx, 296, 152, 10, 1, "#7a2f3c");
+    rect(ctx, 296, 166, 10, 1, "#7a2f3c");
+    rect(ctx, 306, 142, 4, 48, "#8a3b4a");
+    rect(ctx, 306, 142, 1, 48, "#b05468");
+    // throw pillows and a blanket
+    rect(ctx, 231, f - 9, 5, 5, "#f2c230");
+    rect(ctx, 231, f - 9, 5, 1, "#ffe27a");
+    rect(ctx, 287, f - 9, 5, 5, "#3fb0b8");
+    rect(ctx, 297, 143, 5, 5, "#e8738f");
+    rect(ctx, 297, 170, 5, 5, "#f2c230");
+    rect(ctx, 270, f - 6, 11, 5, "#e0b050");
+    for (let i = 0; i < 11; i += 3) rect(ctx, 270 + i, f - 6, 1, 5, "#b8862a");
+  }
+  // armchairs and lazy seating
+  for (const sp of LAYOUT.sleepSpots) {
+    if (sp.kind === "chair") {
+      const { x, y } = sp.pos;
+      rect(ctx, x - 8, y + 4, 17, 2, "rgba(0,0,0,0.22)");
+      rect(ctx, x - 8, y - 11, 17, 6, "#3f7a52");
+      rect(ctx, x - 8, y - 11, 17, 1, "#58a070");
+      rect(ctx, x - 8, y - 6, 3, 11, "#2f6140");
+      rect(ctx, x + 6, y - 6, 3, 11, "#2f6140");
+      rect(ctx, x - 5, y - 5, 11, 9, "#4c9566");
+    } else if (sp.kind === "bean") {
+      const { x, y } = sp.pos;
+      const c = sp.idx % 2 ? "#3fa0a8" : "#d9642b";
+      rect(ctx, x - 8, y + 1, 18, 2, "rgba(0,0,0,0.22)");
+      rect(ctx, x - 7, y - 9, 15, 11, c);
+      rect(ctx, x - 8, y - 6, 17, 6, c);
+      rect(ctx, x - 5, y - 9, 8, 2, shade(c, 1.25));
+      rect(ctx, x - 7, y, 15, 2, shade(c, 0.78));
+    } else if (sp.kind === "cushion") {
+      const { x, y } = sp.pos;
+      const c = ["#e8738f", "#f2c230", "#8b6fe0"][sp.idx % 3]!;
+      rect(ctx, x - 8, y + 2, 18, 2, "rgba(0,0,0,0.2)");
+      rect(ctx, x - 8, y - 5, 17, 8, c);
+      rect(ctx, x - 8, y - 5, 17, 1, shade(c, 1.25));
+      rect(ctx, x - 8, y + 2, 17, 1, shade(c, 0.75));
+      rect(ctx, x, y - 3, 1, 4, shade(c, 0.8));
+    }
+  }
+  // bookshelf corner
+  rect(ctx, 298, 124, 18, 2, "rgba(0,0,0,0.22)");
+  rect(ctx, 298, 98, 18, 26, "#5b3d22");
+  rect(ctx, 300, 100, 14, 22, "#33220f");
+  const bc = ["#c0392b", "#2980b9", "#27ae60", "#f1c40f", "#8e44ad", "#e67e22"];
+  for (let s = 0; s < 3; s++) {
+    let x = 300;
+    let i = 0;
+    while (x < 313) {
+      const bw = 2 + ((x + s) % 2);
+      rect(ctx, x, 106 + s * 7 - 5 - ((x + s) % 3), bw, 5 + ((x + s) % 3), bc[(x + s * 2 + i) % bc.length]!);
+      x += bw;
+      i++;
+    }
+    rect(ctx, 300, 107 + s * 7, 14, 1, "#7a5230");
+  }
+  // plants
+  const plant = (x: number, y: number): void => {
+    rect(ctx, x - 6, y + 1, 13, 2, "rgba(0,0,0,0.2)");
+    rect(ctx, x - 4, y - 7, 9, 8, "#a0552e");
+    rect(ctx, x - 4, y - 7, 9, 1, "#c06a3a");
+    disc(ctx, x, y - 14, 5, "#2f8f46");
+    disc(ctx, x - 3, y - 11, 3, "#3fa34d");
+    disc(ctx, x + 3, y - 12, 3, "#3fa34d");
+    disc(ctx, x, y - 17, 2, "#58c065");
+  };
+  plant(203, 124);
+  // floor lamps
+  for (const [lx, ly] of LAMPS) {
+    rect(ctx, lx - 2, ly, 5, 1, "#3a2a20");
+    rect(ctx, lx, ly - 14, 1, 14, "#5a4a3a");
+    rect(ctx, lx - 3, ly - 19, 7, 5, "#ffd88a");
+    rect(ctx, lx - 3, ly - 19, 7, 1, "#fff0c0");
+    rect(ctx, lx - 2, ly - 15, 5, 1, "#c9a050");
+  }
+}
+
+export const LAMPS: [number, number][] = [
+  [219, 125],
+  [310, 127],
+  [201, 190],
+];
+
+/** warm pools of lamp light on the lounge floor at night */
+export function drawLamps(ctx: Ctx, nf: number, t: number): void {
+  if (nf <= 0.02) return;
+  for (const [lx, ly] of LAMPS) {
+    const fl = 1 + Math.sin(t * 3 + lx) * 0.03;
+    for (const [rad, al] of [
+      [20, 0.06],
+      [14, 0.08],
+      [8, 0.1],
+    ] as const) {
+      ctx.globalAlpha = al * nf * fl;
+      ctx.fillStyle = "#ffcf7a";
+      for (let dy = -rad * 0.6; dy <= rad * 0.6; dy++) {
+        const half = Math.round(rad * Math.sqrt(1 - (dy / (rad * 0.6)) ** 2));
+        ctx.fillRect(lx - half, ly - 8 + Math.round(dy), half * 2, 1);
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** sofa backrests: drawn depth-sorted with the actors */
+export function drawSofaBack(ctx: Ctx): void {
+  const s = SOFA_A;
+  const y = s.feet + 2;
+  rect(ctx, s.x + 2, y, s.w - 2, 8, "#8a3b4a");
+  rect(ctx, s.x + 2, y, s.w - 2, 1, "#b05468");
+  rect(ctx, s.x + 2, y + 7, s.w - 2, 1, "#6a2634");
+  for (const sx of [243, 257, 272]) rect(ctx, sx, y + 1, 1, 6, "#7a2f3c");
+  rect(ctx, s.x + 4, y + 8, 3, 2, "#3a2a20");
+  rect(ctx, s.x + s.w - 6, y + 8, 3, 2, "#3a2a20");
 }
 
 // ---------------------------------------------------------------- sky
@@ -521,17 +817,20 @@ export function drawClock(ctx: Ctx, d: Date): void {
   rect(ctx, CLOCK.x, CLOCK.y, 1, 1, "#e5484d");
 }
 
-export function drawElevator(ctx: Ctx, open: number, t: number): void {
+export function drawElevatorBack(ctx: Ctx, open: number): void {
   const e = ELEVATOR;
   rect(ctx, e.x - 2, e.top - 2, e.w + 4, e.bottom - e.top + 4, "#8e97ab");
   rect(ctx, e.x - 2, e.top - 2, e.w + 4, 1, "#b7bfd0");
-  // interior
   rect(ctx, e.x + 1, e.top + 6, e.w - 2, e.bottom - e.top - 6, open > 0.02 ? "#ffe9b8" : "#6b7387");
   if (open > 0.02) {
     rect(ctx, e.x + 1, e.top + 6, e.w - 2, 3, "#fff6d8");
     rect(ctx, e.x + 1, e.bottom - 4, e.w - 2, 4, "#d9c08a");
   }
-  // sliding doors
+}
+
+/** sliding doors, indicator and call button: drawn after agents standing inside the cab */
+export function drawElevatorDoors(ctx: Ctx, open: number, t: number): void {
+  const e = ELEVATOR;
   const half = (e.w - 2) / 2;
   const dw = Math.round(half * (1 - open));
   rect(ctx, e.x + 1, e.top + 6, dw, e.bottom - e.top - 6, "#aab3c4");
@@ -541,14 +840,12 @@ export function drawElevator(ctx: Ctx, open: number, t: number): void {
     rect(ctx, e.x + 1 + (e.w - 2) - dw, e.top + 6, 1, e.bottom - e.top - 6, "#7c869b");
     rect(ctx, e.x + 3, e.top + 8, 1, e.bottom - e.top - 10, "#c1c9d8");
   }
-  // indicator panel
   rect(ctx, e.x + 5, e.top, e.w - 10, 5, "#12161f");
   const blink = open > 0.02 ? Math.floor(t * 4) % 2 : 0;
   rect(ctx, e.x + 8, e.top + 1, 3, 3, open > 0.02 ? (blink ? "#5ee08a" : "#2f8a52") : "#3a4052");
   rect(ctx, e.x + 13, e.top + 1, 3, 3, open > 0.02 ? "#fbbf24" : "#3a4052");
-  // call button
-  rect(ctx, e.x + e.w + 3, 30, 2, 4, "#2b2f3a");
-  rect(ctx, e.x + e.w + 3, 30, 2, 2, Math.floor(t * 1.5) % 2 ? "#ffcf5a" : "#b88a1e");
+  rect(ctx, e.x - 6, 30, 2, 4, "#2b2f3a");
+  rect(ctx, e.x - 6, 30, 2, 2, Math.floor(t * 1.5) % 2 ? "#ffcf5a" : "#b88a1e");
   rect(ctx, e.x - 2, e.bottom + 1, e.w + 4, 2, "rgba(0,0,0,0.25)");
 }
 
@@ -570,27 +867,222 @@ export function drawPantryDynamic(ctx: Ctx, t: number, brewing: boolean): void {
   rect(ctx, 290, 40, 1, 1, f % 2 ? "#5ee08a" : "#2f8a52");
 }
 
+const GLYPHS: Record<string, string[]> = {
+  F: ["###", "#..", "##.", "#..", "#.."],
+  I: ["###", ".#.", ".#.", ".#.", "###"],
+  G: [".##", "#..", "#.#", "#.#", ".##"],
+  H: ["#.#", "#.#", "###", "#.#", "#.#"],
+  T: ["###", ".#.", ".#.", ".#.", ".#."],
+  "!": [".#.", ".#.", ".#.", "...", ".#."],
+  K: ["#.#", "#.#", "##.", "#.#", "#.#"],
+  O: ["###", "#.#", "#.#", "#.#", "###"],
+  ".": ["...", "...", "...", "...", ".#."],
+  R: ["##.", "#.#", "##.", "#.#", "#.#"],
+  U: ["#.#", "#.#", "#.#", "#.#", "###"],
+  N: ["###", "#.#", "#.#", "#.#", "#.#"],
+  D: ["##.", "#.#", "#.#", "#.#", "##."],
+  "0": ["###", "#.#", "#.#", "#.#", "###"],
+  "1": [".#.", "##.", ".#.", ".#.", "###"],
+  "2": ["###", "..#", "###", "#..", "###"],
+  "3": ["###", "..#", "###", "..#", "###"],
+  "4": ["#.#", "#.#", "###", "..#", "..#"],
+  "5": ["###", "#..", "###", "..#", "###"],
+  "6": ["###", "#..", "###", "#.#", "###"],
+  "7": ["###", "..#", "..#", "..#", "..#"],
+  "8": ["###", "#.#", "###", "#.#", "###"],
+  "9": ["###", "#.#", "###", "..#", "###"],
+};
+
+function tvText(ctx: Ctx, txt: string, x: number, y: number, c: string, shadow = true): void {
+  let cx = x;
+  for (const ch of txt) {
+    const g = GLYPHS[ch];
+    if (g) {
+      for (let r = 0; r < 5; r++) for (let k = 0; k < 3; k++) if (g[r]![k] === "#") {
+        if (shadow) rect(ctx, cx + k + 1, y + r + 1, 1, 1, "#1a0a20");
+      }
+      for (let r = 0; r < 5; r++) for (let k = 0; k < 3; k++) if (g[r]![k] === "#") rect(ctx, cx + k, y + r, 1, 1, c);
+    }
+    cx += 4;
+  }
+}
+
+type Move = "idle" | "punch" | "kick";
+const P1_MOVES: Move[] = ["idle", "punch", "idle", "kick", "idle", "idle", "punch", "kick"];
+const P2_MOVES: Move[] = ["idle", "idle", "punch", "idle", "kick", "punch", "idle", "idle"];
+
+/** x,y = origin of the fighter (feet centre, in screen coordinates); dir 1 faces right */
+function fighter(ctx: Ctx, ox: number, oy: number, dir: 1 | -1, body: string, move: Move, hit: boolean, down: boolean, step: number): void {
+  const X = (x: number, w: number): number => (dir === 1 ? ox + x : ox - x - w + 1);
+  const px = (x: number, y: number, w: number, h: number, c: string): void => rect(ctx, X(x, w), oy + y, w, h, c);
+  const skin = hit ? "#ffffff" : "#f0c8a0";
+  const gi = hit ? "#ffffff" : body;
+  const dark = hit ? "#dddddd" : shade(body, 0.7);
+  if (down) {
+    // lying on the floor
+    rect(ctx, ox - 5, oy - 2, 10, 2, dark);
+    rect(ctx, ox - 5, oy - 3, 4, 3, skin);
+    rect(ctx, ox - 5, oy - 4, 4, 1, "#2b1d14");
+    rect(ctx, ox - 1, oy - 3, 5, 2, gi);
+    return;
+  }
+  const bob = move === "idle" && step % 2 ? 1 : 0;
+  const lean = hit ? -1 : move === "punch" ? 1 : 0;
+  // legs
+  if (move === "kick") {
+    px(-1, -4, 2, 4, dark);
+    px(1, -6, 5, 2, dark);
+    px(6, -6, 1, 2, skin);
+  } else {
+    px(-2, -4, 2, 4, dark);
+    px(1, -4, 2, 4, dark);
+    px(-2, -1, 2, 1, "#1d1d28");
+    px(1, -1, 2, 1, "#1d1d28");
+  }
+  // torso + belt
+  px(-2 + lean, -9 + bob, 5, 5, gi);
+  px(-2 + lean, -5 + bob, 5, 1, "#f2c230");
+  // head
+  px(-1 + lean, -12 + bob, 3, 3, skin);
+  px(-1 + lean, -13 + bob, 3, 1, "#2b1d14");
+  px(1 + lean, -11 + bob, 1, 1, "#1b1b2a");
+  px(-2 + lean, -12 + bob, 1, 1, body === "#d63a3a" ? "#ffffff" : "#f2c230");
+  // arms
+  if (move === "punch") {
+    px(3 + lean, -8 + bob, 4, 2, gi);
+    px(7 + lean, -8 + bob, 1, 2, skin);
+  } else {
+    px(3 + lean, -8 + bob, 1, 3, gi);
+    px(3 + lean, -5 + bob, 1, 1, skin);
+  }
+}
+
+/** retro fighting game on the 16:9 TV (original generic pixel fighters) */
 export function drawTV(ctx: Ctx, t: number): void {
-  rect(ctx, 230, 184, 28, 12, "#14161c");
-  const scenes = ["#2c6fb5", "#c0663a", "#3a9a6a", "#8a4ab5"];
-  const sc = scenes[Math.floor(t / 3.5) % scenes.length]!;
-  rect(ctx, 232, 186, 24, 8, sc);
-  rect(ctx, 232, 186, 24, 3, shade(sc, 1.25));
-  const sx = 233 + ((t * 6) % 20);
-  rect(ctx, Math.round(sx), 190, 3, 3, "#f4f1ea");
-  rect(ctx, Math.round(sx), 189, 3, 1, "#14161c");
-  rect(ctx, 232 + ((t * 11) % 24), 186, 1, 8, "rgba(255,255,255,0.15)");
-  rect(ctx, 239, 196, 10, 2, "#2b2f3a");
-  rect(ctx, 255, 195, 1, 1, Math.floor(t * 2) % 2 ? "#ef4444" : "#7f1d1d");
+  const SX = 241;
+  const SY = 92;
+  const CYC = 15;
+  const ct = t % CYC;
+  const koStart = 11;
+  const koAt = ct >= koStart && ct < 13.6;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(SX, SY, 32, 18);
+  ctx.clip();
+  const shake = koAt && ct < 12.8 ? (Math.floor(t * 14) % 2 ? 1 : -1) : 0;
+  ctx.translate(SX + shake, SY);
+  const R = (x: number, y: number, w: number, h: number, c: string): void => rect(ctx, x, y, w, h, c);
+  // sunset sky
+  const sky = ["#3a2a6a", "#6a3a8a", "#a8478a", "#e0607a", "#f08a5a", "#f6b45a"];
+  for (let i = 0; i < 6; i++) R(0, i * 2, 32, 2, sky[i]!);
+  R(21, 8, 6, 4, "#ffd36a");
+  R(22, 7, 4, 1, "#ffd36a");
+  R(22, 12, 4, 1, "#f6b45a");
+  // skyline
+  const bl = [[0, 5, 5], [5, 8, 4], [9, 4, 6], [15, 7, 3], [18, 5, 5], [23, 8, 4], [27, 5, 5]];
+  for (const [bx, bh, bw] of bl as number[][]) R(bx!, 13 - bh!, bw!, bh!, "#4a2a5a");
+  for (const [bx, bh] of bl as number[][]) if (((bx! + bh!) & 1) === 0) R(bx! + 1, 13 - bh! + 2, 1, 1, "#ffd36a");
+  // clouds
+  const c1 = ((t * 1.5) % 44) - 10;
+  const c2 = ((t * 0.9 + 20) % 44) - 10;
+  R(Math.round(c1), 6, 6, 1, "#f2b0a0");
+  R(Math.round(c1) + 1, 5, 3, 1, "#f2b0a0");
+  R(Math.round(c2), 9, 5, 1, "#e89aa0");
+  // floor
+  R(0, 13, 32, 5, "#5a3a2a");
+  R(0, 13, 32, 1, "#8a5a3a");
+  for (let x = 0; x < 32; x += 6) R(x + ((Math.floor(t) % 2) ? 1 : 0), 15, 3, 1, "#7a4a30");
+  // fight state
+  const inFight = ct >= 2 && ct < koStart;
+  const k = inFight ? Math.floor((ct - 2) / 0.4) : ct >= koStart ? 22 : 0;
+  let a1 = 0;
+  let a2 = 0;
+  for (let i = 0; i <= Math.min(k, 22); i++) {
+    if (inFight || i < 22) {
+      if (P1_MOVES[i % 8] !== "idle" && i >= 1) a1++;
+      if (P2_MOVES[i % 8] !== "idle" && i >= 1) a2++;
+    }
+  }
+  const refill = ct >= 13.6 ? Math.min(1, (ct - 13.6) / 1.2) : 0;
+  let h1 = Math.max(0.35, 1 - 0.07 * a2);
+  let h2 = Math.max(0.0, 1 - 0.11 * a1);
+  if (ct < 2) {
+    h1 = 1;
+    h2 = 1;
+  } else if (ct >= koStart) h2 = Math.max(0, h2 - (ct - koStart) * 0.5);
+  if (refill > 0) {
+    h1 += (1 - h1) * refill;
+    h2 += (1 - h2) * refill;
+  }
+  const m1 = inFight ? P1_MOVES[k % 8]! : "idle";
+  const m2 = inFight ? P2_MOVES[k % 8]! : "idle";
+  const sub = inFight ? ((ct - 2) % 0.4) / 0.4 : 0;
+  // fighters
+  const hit2 = inFight && m1 !== "idle" && sub < 0.5;
+  const hit1 = inFight && m2 !== "idle" && sub < 0.5;
+  const adv1 = m1 !== "idle" ? 2 : 0;
+  const adv2 = m2 !== "idle" ? 2 : 0;
+  const ko = ct >= koStart && ct < 13.6;
+  fighter(ctx, 8 + adv1, 17, 1, "#d63a3a", ko ? "idle" : m1, hit1, false, k);
+  fighter(ctx, 24 - adv2, 17, -1, "#3a6ad6", ko ? "idle" : m2, hit2, ko && ct > koStart + 0.4, k);
+  // sparks
+  if (hit2 || hit1) {
+    const sx = hit2 ? 17 : 15;
+    const sy = hit2 ? (m1 === "kick" ? 11 : 8) : (m2 === "kick" ? 11 : 8);
+    const c = Math.floor(t * 12) % 2 ? "#ffffff" : "#ffe27a";
+    R(sx, sy - 1, 1, 3, c);
+    R(sx - 1, sy, 3, 1, c);
+    R(sx - 2, sy - 2, 1, 1, c);
+    R(sx + 2, sy + 2, 1, 1, c);
+  }
+  // HUD: health bars, timer
+  R(0, 0, 32, 6, "rgba(10,6,20,0.45)");
+  R(1, 1, 11, 3, "#2a1a1a");
+  R(20, 1, 11, 3, "#2a1a1a");
+  R(1, 1, Math.round(11 * h1), 3, h1 < 0.4 ? "#ff5a3a" : "#f2e23a");
+  R(31 - Math.round(11 * h2), 1, Math.round(11 * h2), 3, h2 < 0.4 ? "#ff5a3a" : "#f2e23a");
+  R(1, 4, 11, 1, "#fff");
+  R(20, 4, 11, 1, "#fff");
+  const secs = ct < 2 ? 99 : Math.max(0, 99 - Math.floor(ct - 2));
+  tvText(ctx, String(Math.floor(secs / 10)), 13, 0, "#ffffff", false);
+  tvText(ctx, String(secs % 10), 17, 0, "#ffffff", false);
+  // banners
+  if (ct < 1.1) tvText(ctx, "ROUND 1", 2, 7, "#ffe27a");
+  else if (ct < 2) tvText(ctx, "FIGHT!", 4, 7, Math.floor(t * 6) % 2 ? "#ffffff" : "#ff5a3a");
+  if (ko && ct < 13) {
+    if (Math.floor(t * 5) % 2 || ct > 12.2) tvText(ctx, "K.O.!", 6, 7, "#ff3a3a");
+    R(0, 0, 32, 18, `rgba(255,255,255,${ct < 11.25 ? 0.5 : 0})`);
+  }
+  // scanlines
+  ctx.fillStyle = "rgba(0,0,0,0.12)";
+  for (let y = 1; y < 18; y += 2) ctx.fillRect(0, y, 32, 1);
+  ctx.restore();
+  rect(ctx, 273, 109, 1, 1, Math.floor(t * 2) % 2 ? "#ef4444" : "#7f1d1d");
+}
+
+/** soft glow of the TV on the nearby floor and sofa backs (more visible at night) */
+export function drawTVGlow(ctx: Ctx, nf: number, t: number): void {
+  const k = 0.05 + 0.07 * nf;
+  const pulse = 1 + Math.sin(t * 3.1) * 0.15 + (Math.floor(t * 7) % 3 === 0 ? 0.1 : 0);
+  const tint = ["#7a9aff", "#ffb07a", "#9aff9a"][Math.floor(t / 4) % 3]!;
+  for (const [hw, hh, al] of [[34, 14, 0.4], [24, 10, 0.6], [14, 6, 0.8]] as const) {
+    ctx.globalAlpha = k * al * pulse;
+    ctx.fillStyle = tint;
+    for (let dy = -hh; dy <= hh; dy++) {
+      const half = Math.round(hw * Math.sqrt(1 - (dy / hh) ** 2));
+      ctx.fillRect(257 - half, 122 + dy, half * 2, 1);
+    }
+  }
+  ctx.globalAlpha = 1;
 }
 
 export function drawRack(ctx: Ctx, t: number): void {
   const f = Math.floor(t * 5);
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 6; i++) {
     for (let j = 0; j < 3; j++) {
       const hsh = hash(`${i}-${j}-${f * (j + 1)}`);
       const on = (hsh & 7) > 2;
-      rect(ctx, 19 + j * 2, 176 + i * 4, 1, 1, on ? (j === 0 ? "#5ee08a" : j === 1 ? "#ffb02e" : "#4aa8ff") : "#23272f");
+      rect(ctx, RACK.x + 4 + j * 2, RACK.y + 5 + i * 5, 1, 1, on ? (j === 0 ? "#5ee08a" : j === 1 ? "#ffb02e" : "#4aa8ff") : "#23272f");
     }
   }
 }
@@ -601,60 +1093,82 @@ export interface DeskView {
   ownerHex: string | null;
   ownerOffline: boolean;
   mode: "off" | "standby" | "idle" | "busy";
+  /** unread mail: envelope + chat-window glow on the screen */
+  mail: boolean;
 }
 
-export function drawDeskDynamic(ctx: Ctx, v: DeskView, t: number): { glow: boolean } {
-  const { cx, ry } = v.desk;
-  // monitor
-  rect(ctx, cx - 1, ry, 3, 1, "#1a1d26");
-  rect(ctx, cx - 6, ry - 8, 12, 8, "#242938");
-  rect(ctx, cx - 6, ry - 8, 12, 1, "#3a4156");
+function drawScreen(ctx: Ctx, x: number, y: number, w: number, h: number, mode: DeskView["mode"], mail: boolean, seed: number, t: number): void {
+  rect(ctx, x - 1, y - 1, w + 2, h + 2, "#242938");
+  rect(ctx, x - 1, y - 1, w + 2, 1, "#3a4156");
   let bg = "#0f131b";
-  if (v.mode === "standby") bg = "#14283a";
-  else if (v.mode === "idle") bg = "#1f4a66";
-  else if (v.mode === "busy") bg = "#0f3b5c";
-  rect(ctx, cx - 5, ry - 7, 10, 6, bg);
-  const seed = hash(v.owner ?? `d${v.desk.idx}`);
-  if (v.mode === "busy") {
-    const tick = Math.floor(t * 3);
-    for (let l = 0; l < 3; l++) {
-      const len = 3 + (hash(`${seed}-${tick + l}`) % 6);
-      const cols = ["#7ee787", "#79c0ff", "#ffa657", "#d2a8ff"];
-      rect(ctx, cx - 4, ry - 6 + l * 2, Math.min(8, len), 1, cols[(tick + l + seed) % cols.length]!);
-    }
-    if (Math.floor(t * 4) % 2) rect(ctx, cx - 4 + ((tick * 3) % 7), ry - 2, 1, 1, "#ffffff");
-  } else if (v.mode === "idle") {
-    const dx = Math.floor(((t * 3 + seed) % 16));
-    rect(ctx, cx - 5 + Math.abs(dx - 8), ry - 5 + ((dx >> 1) % 3), 2, 1, "#7ec8ff");
-  } else if (v.mode === "standby") {
-    rect(ctx, cx + 3, ry - 2, 1, 1, Math.floor(t) % 2 ? "#ffcf5a" : "#6b4f12");
+  if (mode === "standby") bg = "#14283a";
+  else if (mode === "idle") bg = "#1f4a66";
+  else if (mode === "busy") bg = "#0f3b5c";
+  if (mail && mode !== "off") bg = "#1c3f66";
+  rect(ctx, x, y, w, h, bg);
+  if (mail && mode !== "off") {
+    const f = Math.floor(t * 2) % 2;
+    rect(ctx, x + 1, y + 1, 4, 3, f ? "#ffffff" : "#c9d3f0");
+    rect(ctx, x + 2, y + 2, 2, 1, "#7a86aa");
+    rect(ctx, x + 4, y, 1, 1, "#ef4444");
+    const tick = Math.floor(t * 2.5);
+    rect(ctx, x + 6, y + 1, Math.min(w - 7, 1 + (hash(`${seed}-${tick}`) % 2)), 1, "#7ee787");
+    rect(ctx, x + 6, y + 3, Math.min(w - 7, 1 + (hash(`${seed}-${tick + 1}`) % 2)), 1, "#79c0ff");
+    return;
   }
-  // owner name plate
-  if (v.ownerHex) rect(ctx, cx - 3, ry + 8, 6, 2, v.ownerOffline ? shade(v.ownerHex, 0.45) : v.ownerHex);
-  return { glow: v.mode === "busy" || v.mode === "idle" };
+  if (mode === "busy") {
+    const tick = Math.floor(t * 3);
+    const cols = ["#7ee787", "#79c0ff", "#ffa657", "#d2a8ff"];
+    for (let l = 0; l < Math.floor((h + 1) / 2); l++) {
+      const len = 3 + (hash(`${seed}-${tick + l}`) % Math.max(2, w - 2));
+      rect(ctx, x + 1, y + 1 + l * 2, Math.min(w - 2, len), 1, cols[(tick + l + seed) % cols.length]!);
+    }
+    if (Math.floor(t * 4) % 2) rect(ctx, x + 1 + ((tick * 3) % Math.max(1, w - 2)), y + h - 1, 1, 1, "#ffffff");
+  } else if (mode === "idle") {
+    const dx = Math.floor((t * 3 + seed) % 16);
+    rect(ctx, x + Math.min(w - 2, Math.abs(dx - 8)), y + ((dx >> 1) % Math.max(1, h - 1)), 2, 1, "#7ec8ff");
+  } else if (mode === "standby") {
+    rect(ctx, x + w - 2, y + h - 2, 1, 1, Math.floor(t) % 2 ? "#ffcf5a" : "#6b4f12");
+  }
+}
+
+export function drawDeskDynamic(ctx: Ctx, v: DeskView, t: number): void {
+  const { cx, ry } = v.desk;
+  const seed = hash(v.owner ?? `d${v.desk.idx}`);
+  if (v.desk.face === "u") {
+    rect(ctx, cx - 1, ry - 1, 3, 1, "#1a1d26");
+    rect(ctx, cx - 3, ry, 6, 1, "#1a1d26");
+    drawScreen(ctx, cx - 7, ry - 9, 14, 8, v.mode, v.mail, seed, t);
+    if (v.ownerHex) rect(ctx, cx - 3, ry + 8, 6, 2, v.ownerOffline ? shade(v.ownerHex, 0.45) : v.ownerHex);
+  } else {
+    const led = v.mail ? (Math.floor(t * 4) % 2 ? "#ffffff" : "#6aa8ff") : v.mode === "busy" ? (Math.floor(t * 3) % 2 ? "#5ee08a" : "#2f8a52") : v.mode === "off" ? "#1a1d26" : "#ffb02e";
+    rect(ctx, cx + 5, ry + 4, 1, 1, led);
+    if (v.mail && v.mode !== "off") {
+      rect(ctx, cx + 8, ry - 3, 5, 3, "#f4f6fb");
+      rect(ctx, cx + 9, ry - 2, 3, 1, "#7a86aa");
+      rect(ctx, cx + 12, ry - 4, 1, 1, "#ef4444");
+    }
+    if (v.ownerHex) rect(ctx, cx - 3, ry + 6, 6, 1, v.ownerOffline ? shade(v.ownerHex, 0.45) : v.ownerHex);
+  }
 }
 
 export function drawDeskGlow(ctx: Ctx, v: DeskView, strength: number): void {
-  const { cx, ry } = v.desk;
-  ctx.globalAlpha = strength * (v.mode === "busy" ? 0.22 : 0.1);
-  rect(ctx, cx - 12, ry - 9, 24, 15, "#7cc4ff");
+  const { cx, ry, w } = v.desk;
+  ctx.globalAlpha = strength * (v.mode === "busy" || v.mail ? 0.22 : 0.1);
+  if (v.desk.face === "u") rect(ctx, cx - w / 2, ry - 11, w, 17, v.mail ? "#9ad0ff" : "#7cc4ff");
+  else rect(ctx, cx - 8, ry - 3, 16, 10, v.mail ? "#9ad0ff" : "#7cc4ff");
   ctx.globalAlpha = 1;
 }
 
 export function drawBoardDots(ctx: Ctx, counts: { busy: number; chilling: number; sleeping: number }): void {
   const cols = ["#4ade80", "#fbbf24", "#93a4ff"];
   for (let i = 0; i < 3; i++) {
-    const x = BOARD.x + 3 + i * 29;
-    rect(ctx, x, BOARD.y + 3, 5, 5, "#0b0f19");
-    rect(ctx, x + 1, BOARD.y + 4, 3, 3, cols[i]!);
+    const x = BOARD.x + 3;
+    const y = BOARD.y + 2 + i * 7;
+    rect(ctx, x, y, 5, 5, "#0b0f19");
+    rect(ctx, x + 1, y + 1, 3, 3, cols[i]!);
   }
   void counts;
 }
 
-export function drawDeskDim(ctx: Ctx, desk: Desk): void {
-  ctx.globalAlpha = 0.32;
-  rect(ctx, desk.cx - 12, desk.ry - 9, 24, 21, "#0b1020");
-  ctx.globalAlpha = 1;
-}
-
-export const BOARD_CELLS = [0, 1, 2].map((i) => ({ x: BOARD.x + 3 + i * 29, y: BOARD.y + 3 }));
+export const BOARD_CELLS = [0, 1, 2].map((i) => ({ x: BOARD.x + 3, y: BOARD.y + 2 + i * 7 }));

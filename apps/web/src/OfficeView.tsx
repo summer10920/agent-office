@@ -1,45 +1,98 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { Snapshot, SnapshotAgent } from "@agent-office/shared";
-import { api, errMsg, fmtAgo, fmtTime } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Snapshot } from "@agent-office/shared";
+import { api, errMsg } from "./api";
 import { useApp } from "./ctx";
+import { COLOR_HEX } from "@agent-office/shared";
 import { Office2D } from "./office2d/engine";
-import { AgentTag } from "./ui";
+import { GameWindow } from "./GameWindow";
+import { AgentCard } from "./AgentCard";
+import { AgentsView } from "./AgentsView";
+import { SkillsView } from "./SkillsView";
+import { AdminView } from "./AdminView";
+import { TeamView } from "./TeamView";
 
-export function OfficeView() {
-  const { toast } = useApp();
-  const wrapRef = useRef<HTMLDivElement>(null);
+type WinId = "skills" | "agents" | "team" | "admin";
+const TITLES: Record<WinId, string> = { skills: "書櫃", agents: "我的 agent", team: "團隊", admin: "管理（伺服器機櫃）" };
+const HINT_KEY = "ao-hint-dismissed";
+
+export function OfficeView({ onLogout }: { onLogout: () => void }) {
+  const { me, toast } = useApp();
+  const user = me.user;
+  const stageRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<Office2D | null>(null);
   const snapRef = useRef<Snapshot | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [win, setWin] = useState<WinId | null>(null);
+  const [hint, setHint] = useState(() => localStorage.getItem(HINT_KEY) !== "1");
 
-  // Engine lifecycle + canvas sizing.
+  const openWin = useCallback((id: WinId) => {
+    if (id === "admin" && !user.is_admin) return;
+    setWin(id);
+  }, [user.is_admin]);
+  const openRef = useRef(openWin);
+  openRef.current = openWin;
+
+  // Engine lifecycle + letterboxed 8:5 canvas sizing.
   useEffect(() => {
     const canvas = canvasRef.current!;
-    const wrap = wrapRef.current!;
-    const engine = new Office2D(canvas, { onSelect: (id) => setSelected(id) });
+    const stage = stageRef.current!;
+    const engine = new Office2D(canvas, {
+      onSelect: (id) => setSelected(id),
+      ...hotspotOptions((id) => openRef.current(id)),
+    });
+    engine.exactFit = true;
     engineRef.current = engine;
+    const sc = scrollRef.current!;
+    let centered = false;
+    const updateEdges = () => {
+      const max = sc.scrollWidth - sc.clientWidth;
+      setEdges((p) => {
+        const n = { left: sc.scrollLeft > 2, right: sc.scrollLeft < max - 2 };
+        return p.left === n.left && p.right === n.right ? p : n;
+      });
+    };
+    sc.addEventListener("scroll", updateEdges, { passive: true });
     const resize = () => {
+      // The scene always fills the full height; when it is wider than the screen the stage scrolls sideways.
+      const ch = Math.max(1, stage.clientHeight);
+      const cssH = ch;
+      const cssW = Math.round((ch * 8) / 5);
       const dpr = window.devicePixelRatio || 1;
-      const w = Math.max(1, Math.round(wrap.clientWidth * dpr));
-      const h = Math.round((w * 5) / 8);
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+      const w = Math.round(cssW * dpr);
+      const h = Math.round(cssH * dpr);
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
         if (snapRef.current) engine.update(snapRef.current);
       }
+      if (!centered && sc.scrollWidth > sc.clientWidth) {
+        sc.scrollLeft = (sc.scrollWidth - sc.clientWidth) / 2;
+        centered = true;
+      }
+      updateEdges();
     };
     resize();
     const ro = new ResizeObserver(resize);
-    ro.observe(wrap);
+    ro.observe(stage);
     if (snapRef.current) engine.update(snapRef.current);
     return () => {
+      sc.removeEventListener("scroll", updateEdges);
       ro.disconnect();
       engine.destroy();
       engineRef.current = null;
     };
   }, []);
+
+  // Hotspot labels follow the user and the shelf contents.
+  useEffect(() => {
+    applyHotspots(engineRef.current, user.is_admin, snap?.skills.filter((s) => !s.reviewed).length ?? 0);
+  }, [user.is_admin, snap?.skills]);
 
   // Polling.
   useEffect(() => {
@@ -71,71 +124,166 @@ export function OfficeView() {
     };
   }, [toast]);
 
+  // Escape closes the character card when no window is open.
+  useEffect(() => {
+    if (win) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && selected) choose(null);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
+
   const choose = (id: string | null) => {
     setSelected(id);
     engineRef.current?.select(id);
   };
 
-  const groups = useMemo(() => {
-    const m = new Map<string, SnapshotAgent[]>();
-    for (const a of snap?.agents ?? []) m.set(a.user, [...(m.get(a.user) ?? []), a]);
-    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [snap]);
+  const dismissHint = () => {
+    localStorage.setItem(HINT_KEY, "1");
+    setHint(false);
+  };
 
   const agent = snap?.agents.find((a) => a.id === selected) ?? null;
-  const person = agent ? snap?.people.find((p) => p.user === agent.user) : null;
+  const person = agent ? snap?.people.find((p) => p.user === agent.user) : undefined;
+
+  const entries: { id: WinId; key: string; label: string }[] = [
+    { id: "skills", key: "B", label: "書櫃（B）" },
+    { id: "agents", key: "P", label: "打卡機：我的 agent（P）" },
+    { id: "team", key: "M", label: "黑板：團隊（M）" },
+    ...(user.is_admin ? [{ id: "admin" as WinId, key: "S", label: "機房：管理（S）" }] : []),
+  ];
+  const [badgeOpen, setBadgeOpen] = useState(false);
+  const avatar = COLOR_HEX[me.agents[0]?.color ?? "gray"] ?? "#888";
+
+  // Move the mouse to the left/right border of the screen to pan the office (arrow keys work too).
+  const winOpenRef = useRef(false);
+  winOpenRef.current = win !== null;
+  useEffect(() => {
+    const stage = stageRef.current!;
+    const sc = scrollRef.current!;
+    const EDGE = 90; // px from the border that starts scrolling
+    const MAX_SPEED = 900; // px per second at the very border
+    let vx = 0;
+    let raf = 0;
+    let last = 0;
+    const loop = (t: number) => {
+      const dt = Math.min(0.05, (t - last) / 1000);
+      last = t;
+      if (vx !== 0) sc.scrollLeft += vx * dt;
+      raf = vx !== 0 ? requestAnimationFrame(loop) : 0;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" || winOpenRef.current) { vx = 0; return; }
+      const r = stage.getBoundingClientRect();
+      const x = e.clientX - r.left;
+      let v = 0;
+      if (x < EDGE) v = -MAX_SPEED * Math.pow(Math.max(0, 1 - x / EDGE), 1.5);
+      else if (x > r.width - EDGE) v = MAX_SPEED * Math.pow(Math.max(0, 1 - (r.width - x) / EDGE), 1.5);
+      vx = v;
+      if (v !== 0 && !raf) { last = performance.now(); raf = requestAnimationFrame(loop); }
+    };
+    const stop = () => { vx = 0; };
+    const onKey = (e: KeyboardEvent) => {
+      if (winOpenRef.current || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const t = e.target as HTMLElement | null;
+      if (t && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(t.tagName)) return;
+      sc.scrollBy({ left: e.key === "ArrowLeft" ? -160 : 160, behavior: "smooth" });
+    };
+    stage.addEventListener("pointermove", onMove);
+    stage.addEventListener("pointerleave", stop);
+    window.addEventListener("blur", stop);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      stage.removeEventListener("pointermove", onMove);
+      stage.removeEventListener("pointerleave", stop);
+      window.removeEventListener("blur", stop);
+      document.removeEventListener("keydown", onKey);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, []);
+
+  // Stage keyboard shortcuts.
+  useEffect(() => {
+    if (win) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      if (document.querySelector("dialog[open]")) return;
+      const hit = entries.find((x) => x.key.toLowerCase() === e.key.toLowerCase());
+      if (hit) { e.preventDefault(); openWin(hit.id); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
 
   return (
-    <div className="office-layout">
-      <div className="office-canvas-wrap" ref={wrapRef}>
-        <canvas ref={canvasRef} className="office-canvas" aria-label="2D 辦公室畫面，請改用右側清單操作" />
+    <div className="stage" ref={stageRef}>
+      <div className="stage-scroll" ref={scrollRef}>
+        <div className="stage-world">
+          <canvas ref={canvasRef} className="stage-canvas" aria-label="2D 辦公室畫面。可用 Tab 鍵叫出功能按鈕，或按 B、P、M、S；左右方向鍵或滑鼠移到畫面邊緣可平移。" />
+        </div>
       </div>
-      <aside className="office-side">
-        <section className="card" aria-live="polite">
-          <h2>詳細資料</h2>
-          {agent ? (
-            <dl className="detail">
-              <dt>Agent</dt>
-              <dd><AgentTag id={agent.id} n={agent.n} color={agent.color} status={agent.status} /></dd>
-              <dt>近況</dt>
-              <dd>{agent.about || <span className="muted">尚未填寫</span>}{agent.about_updated_at && <div className="muted small">更新於 {fmtTime(agent.about_updated_at)}</div>}</dd>
-              <dt>未讀</dt>
-              <dd>{agent.unread} 則</dd>
-              <dt>最後出現</dt>
-              <dd>{fmtAgo(agent.last_seen_seconds_ago)}</dd>
-              <dt>MCP 用戶端</dt>
-              <dd>{agent.client ?? "—"}</dd>
-              <dt>擁有者角色</dt>
-              <dd>{person?.role || "—"}</dd>
-              <dt>負責工作</dt>
-              <dd>{person?.duty || "—"}</dd>
-              <dt>書櫃貢獻</dt>
-              <dd>{person?.skills ?? 0} 個 skill</dd>
-            </dl>
-          ) : (
-            <p className="muted">點選畫面中的 agent 或下方名單查看。</p>
-          )}
-        </section>
-        <section className="card">
-          <h2>團隊名單</h2>
-          {!snap && <p className="muted">載入中…</p>}
-          {snap && groups.length === 0 && <p className="muted">目前沒有 agent。到「我的 agent」建立一個吧。</p>}
-          {groups.map(([user, list]) => (
-            <div key={user} className="team-group">
-              <h3>{user} <span className="muted small">{snap?.people.find((p) => p.user === user)?.role}</span></h3>
-              <ul>
-                {list.map((a) => (
-                  <li key={a.id} className={a.status === "offline" ? "dim" : ""}>
-                    <button className={`link-row ${a.id === selected ? "active" : ""}`} onClick={() => choose(a.id)} aria-pressed={a.id === selected}>
-                      <AgentTag id={a.id} n={a.n} color={a.color} status={a.status} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </section>
-      </aside>
+      {edges.left && <div className="edge-hint edge-left" aria-hidden="true"><span>◀</span></div>}
+      {edges.right && <div className="edge-hint edge-right" aria-hidden="true"><span>▶</span></div>}
+
+      <div className="hud hud-left px"><span className="logo" aria-hidden="true">■</span> AGENT OFFICE</div>
+      <ul className="sr-nav px" aria-label="辦公室功能">
+        {entries.map((d) => (
+          <li key={d.id}><button onClick={() => openWin(d.id)}>{d.label}</button></li>
+        ))}
+      </ul>
+
+      <div className="hud hud-right">
+        <button className="px badge-id" aria-expanded={badgeOpen} aria-haspopup="true" onClick={() => setBadgeOpen((v) => !v)}>
+          <span className="avatar" style={{ background: avatar }} aria-hidden="true" />
+          <span className="badge-text"><strong>{user.user_name}</strong><small>{user.role || "成員"}</small></span>
+        </button>
+        {badgeOpen && (
+          <div className="px badge-pop" role="menu">
+            <button role="menuitem" onClick={onLogout}>登出</button>
+          </div>
+        )}
+      </div>
+
+      {agent && <AgentCard agent={agent} person={person} onClose={() => choose(null)} />}
+
+      {hint && (
+        <div className="hud-bottom">
+          <div className="hint px" role="note">
+            <span>點選場景裡的書櫃、打卡機、黑板或角色（鍵盤：B / P / M / S）</span>
+            <button className="btn-px" onClick={dismissHint} aria-label="關閉提示">X</button>
+          </div>
+        </div>
+      )}
+
+      {win && (
+        <GameWindow title={TITLES[win]} wide={win === "skills"} onClose={() => setWin(null)}>
+          {win === "skills" && <SkillsView />}
+          {win === "agents" && <AgentsView />}
+          {win === "admin" && user.is_admin && <AdminView />}
+          {win === "team" && <TeamView snap={snap} selected={selected} onPick={(id) => { setWin(null); choose(id); }} />}
+        </GameWindow>
+      )}
     </div>
   );
+}
+
+// ---- hotspot wiring (engine contract) ----
+type Hot = "shelf" | "kiosk" | "server" | "meeting";
+const HOT_WIN: Record<Hot, WinId> = { shelf: "skills", kiosk: "agents", meeting: "team", server: "admin" };
+
+function hotspotOptions(open: (id: WinId) => void) {
+  return { onHotspot: (id: string) => { const w = HOT_WIN[id as Hot]; if (w) open(w); } };
+}
+
+function applyHotspots(engine: Office2D | null, admin: boolean, unreviewed: number) {
+  (engine as unknown as { setHotspots(s: Partial<Record<Hot, { label: string; enabled: boolean; badge?: number }>>): void } | null)?.setHotspots({
+    shelf: { label: "書櫃", enabled: true, badge: unreviewed || undefined },
+    kiosk: { label: "打卡機（我的 agent）", enabled: true },
+    meeting: { label: "團隊（黑板）", enabled: true },
+    server: { label: "機房（管理）", enabled: admin },
+  });
 }
