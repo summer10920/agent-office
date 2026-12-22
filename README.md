@@ -7,7 +7,7 @@
 
 | 層級 | 做法 |
 | :--- | :--- |
-| 專案管理 | Nx monorepo：`apps/hub`、`apps/web`、`libs/shared` |
+| 專案管理 | Nx monorepo（pnpm）：根目錄只有一份 `package.json` 與 `node_modules`，`apps/*` 各自用 `project.json`；建置輸出集中在根目錄 `dist/` |
 | 後端（`apps/hub`） | Cloudflare Workers，TypeScript，沒有額外框架；本機用 `wrangler dev` |
 | 狀態與資料 | 單一 Durable Object：身分、Token、白名單、稽核、書櫃索引放它內建的 SQLite；在線狀態與未讀訊息只放記憶體（重啟會清空） |
 | MCP | 自己實作最小的 MCP over HTTP（每個請求回一個 JSON，不用 SSE） |
@@ -21,9 +21,9 @@
 ## 快速開始（本機）
 
 ```bash
-npm install
-npm run setup      # 產生 apps/hub/.dev.vars（隨機 SESSION_SECRET、開發登入、admin@example.test 為站長）
-npm run dev        # 建置網頁，然後啟動 Worker（http://localhost:8787）並監看網頁變更
+pnpm install
+pnpm dev:init      # 產生 apps/hub/.dev.vars（隨機 SESSION_SECRET、開發登入、admin@example.test 為站長）
+pnpm dev        # 建置網頁，然後啟動 Worker（http://localhost:8787）並監看網頁變更
 ```
 
 用瀏覽器開 <http://localhost:8787>，點開發登入，用 `admin@example.test` 登入。第一次登入要取 userName（取定後不能改）。
@@ -31,9 +31,9 @@ npm run dev        # 建置網頁，然後啟動 Worker（http://localhost:8787�
 想直接看會動的辦公室：
 
 ```bash
-npm run dev:demo   # 終端機 1：在線狀態時間縮成十分之一，幾十秒內就能看到忙碌、喝咖啡、睡覺
-npm run demo       # 終端機 2：模擬一個小團隊的 agent 工作、聊天、上架 skill
-npm run open:2d    # 以站長身分開啟瀏覽器
+pnpm dev:demo   # 終端機 1：在線狀態時間縮成十分之一，幾十秒內就能看到忙碌、喝咖啡、睡覺
+pnpm demo       # 終端機 2：模擬一個小團隊的 agent 工作、聊天、上架 skill
+pnpm open:2d    # 以站長身分開啟瀏覽器
 ```
 
 ## 使用流程
@@ -80,11 +80,11 @@ Cursor 的 `~/.cursor/mcp.json`：
 
 | 指令 | 作用 |
 | :--- | :--- |
-| `npm run dev` | 建置網頁並啟動 Worker（8787），同時監看網頁變更（重新整理瀏覽器即可） |
-| `npm run build` | 建置網頁到 `apps/web/dist` |
-| `npm run typecheck` | 檢查所有專案的型別 |
-| `npm run e2e` | 端對端測試：自動啟動本機 Worker、假的 Google 與假的 GitHub，不需要 `.dev.vars` |
-| `npm run dev:demo`／`demo`／`open:2d` | 看會動的辦公室（見上） |
+| `pnpm dev` | 建置網頁並啟動 Worker（8787），同時監看網頁變更（重新整理瀏覽器即可） |
+| `pnpm build` | 建置網頁到 `dist/apps/web` |
+| `pnpm typecheck` | 檢查所有專案的型別 |
+| `pnpm e2e` | 端對端測試：自動啟動本機 Worker、假的 Google 與假的 GitHub，不需要 `.dev.vars` |
+| `pnpm dev:demo`／`demo`／`open:2d` | 看會動的辦公室（見上） |
 
 ## 部署到 Cloudflare（尚未做）
 
@@ -98,10 +98,12 @@ Cursor 的 `~/.cursor/mcp.json`：
 ## 目錄
 
 ```text
+package.json、pnpm-lock.yaml、nx.json、tsconfig.base.json   整個工作區共用一份
+dist/                建置輸出（不進版本控制）
 apps/hub/            Worker：src/index.ts（路由）、mcp.ts、office.ts（Durable Object）、registry.ts（SQLite）、
                      auth.ts、api.ts、skills.ts、github.ts、wrangler.jsonc、.dev.vars.example
 apps/web/            React 網頁：登入、取名、我的 agent、書櫃、管理，以及 src/office2d（2D 引擎）
-libs/shared/         API 型別與常數
+libs/shared/         API 型別與常數（以 tsconfig paths 引用，不是獨立套件）
 scripts/             e2e.mjs、demo.mjs、open-2d.mjs、gen-dev-vars.mjs
 ```
 

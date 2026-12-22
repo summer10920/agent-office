@@ -1,0 +1,6 @@
+# Single-package Nx workspace: dependencies live in the root package.json only.
+# pnpm blocks dependency install scripts unless allowed; these ship binaries we need.
+allowBuilds:
+  esbuild: true
+  nx: true
+  workerd: true

@@ -8,7 +8,7 @@
     "production": ["default"]
   },
   "targetDefaults": {
-    "build": { "cache": true, "inputs": ["production", "^production"], "outputs": ["{projectRoot}/dist"] },
+    "build": { "cache": true, "inputs": ["production", "^production"], "outputs": ["{workspaceRoot}/dist/{projectRoot}"] },
     "typecheck": { "cache": true, "inputs": ["default", "^default"] }
   }
 }

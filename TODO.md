@@ -1,7 +1,7 @@
 # TODO（進度檔，給中斷後接手的 session）
 
 目標：把 plan.md 的 Phase 1＋Phase 2 與參考圖風格的 2D 辦公室一次做完（本機可跑、可測）。
-**不要 commit**（需先問使用者）。每完成一個階段就在這裡勾選並跑 `npm run typecheck`、`npm run e2e`。
+**不要 commit**（需先問使用者）。每完成一個階段就在這裡勾選並跑 `pnpm typecheck`、`pnpm e2e`。
 
 ## 架構決定（與 plan.md 的差異）
 
@@ -32,7 +32,7 @@
 
 ## 狀態（2026-12-22 晚）
 
-全部階段完成：`npm run typecheck` 通過、`npm run e2e` 124 項通過，並用 `dev:demo`＋`demo` 在瀏覽器實際看過會走動的 2D 辦公室。
+全部階段完成：`pnpm typecheck` 通過、`pnpm e2e` 124 項通過，並用 `dev:demo`＋`demo` 在瀏覽器實際看過會走動的 2D 辦公室。
 未 commit，等使用者同意。
 
 ## 還沒做 / 未驗證

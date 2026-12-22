@@ -366,7 +366,7 @@ skill 會被別人的 agent 照著執行，這是整套裡最敏感的一塊。
 
 ### Phase 0（先驗證）
 
-**進度（2026-12-22）**：本機版 Hub 已完成並通過自動化測試（`npm run e2e`，41 項），內容見 [README.md](README.md)：Worker＋單一 Durable Object、Bearer Token 手動發放、MCP over HTTP（單次 JSON 回應）、`register_agent`／`list_agents`／`set_about`／`send_direct_message`／`poll_inbox`（含 long-poll）／`ack`、visibility timeout 與重送、佇列上限、`superseded` 與 `ambiguous_target`、presence 四態（`busy`／`chilling`／`sleeping`／`offline`）。另有本機可看的 2D 辦公室頁面（幾何色塊、擬人化狀態、信封動畫；`npm run dev:demo`＋`npm run demo`＋`npm run open:2d`）。**尚未做**：用真實 Cursor／Claude Code 實測（下面第 1、2 點），以及額度查證（第 3 點）。
+**進度（2026-12-22）**：本機版 Hub 已完成並通過自動化測試（`pnpm e2e`，41 項），內容見 [README.md](README.md)：Worker＋單一 Durable Object、Bearer Token 手動發放、MCP over HTTP（單次 JSON 回應）、`register_agent`／`list_agents`／`set_about`／`send_direct_message`／`poll_inbox`（含 long-poll）／`ack`、visibility timeout 與重送、佇列上限、`superseded` 與 `ambiguous_target`、presence 四態（`busy`／`chilling`／`sleeping`／`offline`）。另有本機可看的 2D 辦公室頁面（幾何色塊、擬人化狀態、信封動畫；`pnpm dev:demo`＋`pnpm demo`＋`pnpm open:2d`）。**尚未做**：用真實 Cursor／Claude Code 實測（下面第 1、2 點），以及額度查證（第 3 點）。
 
 1. 只實作 `register_agent`、`send_direct_message`、`poll_inbox`，用兩個真實的 Cursor／Claude Code session（手動發放兩組 Token）測：對方**多久才會看到訊息**。結果決定要不要 long-poll、hook 或 wrapper（§11-1）。
 2. 驗證 Cursor、Claude Code 的遠端 MCP 設定能帶自訂 Bearer header；Claude 網頁遠端 connector 是否能用靜態 Token（§11-8）。

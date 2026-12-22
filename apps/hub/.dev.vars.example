@@ -1,4 +1,4 @@
-# Copy to .dev.vars (or run `npm run setup`). Never commit the real file.
+# Copy to .dev.vars (or run `pnpm dev:init`). Never commit the real file.
 
 # Required: signs the session cookie (16+ random chars).
 SESSION_SECRET=change-me-to-a-long-random-string

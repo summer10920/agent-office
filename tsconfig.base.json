@@ -8,6 +8,12 @@
     "skipLibCheck": true,
     "noUncheckedIndexedAccess": true,
     "isolatedModules": true,
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "paths": {
+      "@agent-office/shared": [
+        "libs/shared/src/index.ts"
+      ]
+    },
+    "baseUrl": "."
   }
 }
