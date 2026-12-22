@@ -10,9 +10,10 @@ import { AgentsView } from "./AgentsView";
 import { SkillsView } from "./SkillsView";
 import { AdminView } from "./AdminView";
 import { TeamView } from "./TeamView";
+import { RulesView } from "./RulesView";
 
-type WinId = "skills" | "agents" | "team" | "admin";
-const TITLES: Record<WinId, string> = { skills: "書櫃", agents: "我的 agent", team: "團隊", admin: "管理（伺服器機櫃）" };
+type WinId = "skills" | "agents" | "team" | "admin" | "rules";
+const TITLES: Record<WinId, string> = { skills: "書櫃", agents: "我的 agent", team: "團隊", admin: "管理（伺服器機櫃）", rules: "辦公室說明" };
 const HINT_KEY = "ao-hint-dismissed";
 
 export function OfficeView({ onLogout }: { onLogout: () => void }) {
@@ -208,10 +209,12 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
   useEffect(() => {
     if (win) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
       if (document.querySelector("dialog[open]")) return;
+      if (e.key === "?") { e.preventDefault(); openWin("rules"); return; }
+      if (e.shiftKey) return;
       const hit = entries.find((x) => x.key.toLowerCase() === e.key.toLowerCase());
       if (hit) { e.preventDefault(); openWin(hit.id); }
     };
@@ -229,7 +232,7 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
       {edges.left && <div className="edge-hint edge-left" aria-hidden="true"><span>◀</span></div>}
       {edges.right && <div className="edge-hint edge-right" aria-hidden="true"><span>▶</span></div>}
 
-      <div className="hud hud-left px"><span className="logo" aria-hidden="true">■</span> AGENT OFFICE</div>
+      <button className="hud hud-left px plate" onClick={() => openWin("rules")} aria-label="AGENT OFFICE：開啟辦公室說明（快捷鍵 ?）"><span className="logo" aria-hidden="true">■</span> AGENT OFFICE <span className="plate-hint" aria-hidden="true">?</span></button>
       <ul className="sr-nav px" aria-label="辦公室功能">
         {entries.map((d) => (
           <li key={d.id}><button onClick={() => openWin(d.id)}>{d.label}</button></li>
@@ -253,7 +256,7 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
       {hint && (
         <div className="hud-bottom">
           <div className="hint px" role="note">
-            <span>點選場景裡的書櫃、打卡機、黑板或角色（鍵盤：B / P / M / S）</span>
+            <span>點選場景裡的書櫃、打卡機、黑板或角色（鍵盤：B / P / M / S，? 看說明）</span>
             <button className="btn-px" onClick={dismissHint} aria-label="關閉提示">X</button>
           </div>
         </div>
@@ -264,6 +267,7 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
           {win === "skills" && <SkillsView />}
           {win === "agents" && <AgentsView />}
           {win === "admin" && user.is_admin && <AdminView />}
+          {win === "rules" && <RulesView />}
           {win === "team" && <TeamView snap={snap} selected={selected} onPick={(id) => { setWin(null); choose(id); }} />}
         </GameWindow>
       )}

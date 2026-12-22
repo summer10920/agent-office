@@ -215,3 +215,18 @@ dialog.modal::backdrop { background: #000b; }
 @media (prefers-reduced-motion: reduce) { .inv * { transition: none !important; animation: none !important; } }
 .win-body:has(.inv-detail) { background: #c6c6c6; }
 .win-title h2 { color: var(--text); }
+
+/* ---- name plate button + rules window ---- */
+button.plate { margin: 0; cursor: pointer; color: var(--text); font: inherit; font-weight: 700; letter-spacing: .12em; }
+button.plate:hover, button.plate:focus-visible { background: var(--accent-bg); }
+.plate-hint { display: inline-block; margin-left: .4rem; padding: 0 .35rem; background: var(--accent-bg); font-size: .75rem; }
+.win:has(.rules) { width: min(640px, 92vw); }
+.rules section { margin-bottom: 1rem; } .rules h3 { margin-top: 0; color: var(--accent); }
+.rules td, .rules th { vertical-align: middle; }
+.rules td:nth-child(2), .rules th:nth-child(2) { white-space: nowrap; }
+.rules td:nth-child(1), .rules th:nth-child(1) { width: 3rem; }
+.rule-badge { image-rendering: pixelated; display: block; }
+.rule-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .35rem; }
+.sym { display: inline-block; min-width: 1.6rem; text-align: center; margin-right: .4rem; background: #10162a; box-shadow: 0 0 0 2px var(--line); }
+.sym.red { color: #fff; background: #c0392b; }
+kbd { font-family: var(--pix); background: #10162a; padding: 0 .45rem; box-shadow: 0 0 0 2px var(--line); margin-right: .4rem; }

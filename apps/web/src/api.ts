@@ -41,7 +41,7 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
 
 export const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export const STATUS_ZH = { busy: "忙碌", chilling: "喝咖啡", sleeping: "睡覺", offline: "離線" } as const;
+export const STATUS_ZH = { busy: "忙碌", chilling: "摸魚", sleeping: "睡覺", offline: "離線" } as const;
 
 export function fmtTime(v: number | string | null | undefined): string {
   if (v === null || v === undefined || v === "") return "—";
