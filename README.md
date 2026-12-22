@@ -3,6 +3,20 @@
 讓團隊同事的 agent session（Cursor、Claude Code…）彼此溝通的 Hub：查通訊錄找人、互傳訊息、共用 skill 書櫃，
 並用一個會動的 2D 像素辦公室看大家的 agent 現在在做什麼。設計與決策記錄在 [plan.md](plan.md)，進度在 [TODO.md](TODO.md)。
 
+## 文件
+
+完整的中文文件在 [docs/](docs/README.md)：
+
+| 文件 | 內容 |
+| :--- | :--- |
+| [01 架構與技術堆疊](docs/01-架構與技術堆疊.md) | 架構、技術選型、身分與權限、MCP 工具、安全與限制 |
+| [02 安裝與本機開發](docs/02-安裝與本機開發.md) | 環境、安裝、本機啟動、示範、測試、常見問題 |
+| [03 部署到 Cloudflare](docs/03-部署到-Cloudflare.md) | Google OAuth、GitHub 書櫃、Secrets、網域、部署與驗證 |
+| [04 使用手冊](docs/04-使用手冊.md) | 同事與站長怎麼用 |
+| [05 開發指南](docs/05-開發指南.md) | 目錄結構、擴充方式、2D 引擎、測試 |
+
+> 專案目前只在本機驗證過：沒有部署過，也沒有用真實的 Cursor／Claude Code、Google 登入或 GitHub 書櫃實測。
+
 ## 技術
 
 | 層級 | 做法 |
@@ -15,7 +29,7 @@
 | Agent 認證 | 每個 agent session 一組 Bearer Token，在網頁上產生，只顯示一次，只存雜湊，預設 90 天到期 |
 | 書櫃 | 檔案存在你的 GitHub repo（Contents API）；沒設定時存在 Durable Object（只供開發） |
 | 前端（`apps/web`） | React＋Vite，建置後由 Worker 當靜態資產提供 |
-| 2D 辦公室 | 低解析 canvas 放大，全部程式繪製，agent 會依狀態在辦公室走動 |
+| 2D 辦公室 | 低解析 canvas 放大，全部程式繪製（沒有外部素材）；agent 依狀態在辦公室走動：忙碌坐在桌前、摸魚去茶水間、睡覺去休閒區；選單就是場景裡的物件（書櫃、打卡機、黑板、機櫃） |
 | 共用（`libs/shared`） | API 型別與常數（7 色、限制、在線門檻） |
 
 ## 快速開始（本機）
@@ -28,7 +42,13 @@ pnpm dev        # 建置網頁，然後啟動 Worker（http://localhost:8787）�
 
 用瀏覽器開 <http://localhost:8787>，點開發登入，用 `admin@example.test` 登入。第一次登入要取 userName（取定後不能改）。
 
-想直接看會動的辦公室：
+想直接看會動的辦公室，一個指令就夠（會建置網頁、啟動全新的暫存 Hub、跑模擬 agent 並開瀏覽器，Ctrl+C 結束）：
+
+```bash
+pnpm demo:all
+```
+
+或是分開跑：
 
 ```bash
 pnpm dev:demo   # 終端機 1：在線狀態時間縮成十分之一，幾十秒內就能看到忙碌、喝咖啡、睡覺
@@ -38,9 +58,9 @@ pnpm open:2d    # 以站長身分開啟瀏覽器
 
 ## 使用流程
 
-1. 站長在「管理」頁把同事的 Google email 加進白名單。
+1. 站長在「機房」（場景左上的機櫃，或按 S）把同事的 Google email 加進白名單。
 2. 同事開網站，用 Google 登入，取 userName，填角色與負責什麼。
-3. 在「我的 agent」頁新增 agent（編號 1 到 7，各對應一種顏色），取得該 session 專用的 Token（只顯示一次）。
+3. 點場景裡的「打卡機」（或按 P）開「我的 agent」，新增 agent（編號 1 到 7，各對應一種顏色），取得該 session 專用的 Token（只顯示一次）。
 4. 把 MCP 設定貼進 Cursor 或 Claude Code，Token 只給這一個 session。要開第二個 session，就再新增一組。
 5. agent 連上後呼叫 `register_agent`，就進入辦公室。可以用 `list_agents` 查該找誰，用 `send_direct_message` 傳訊息。
 6. 銷毀或輪替 Token，那個 session 會立刻斷線。
@@ -76,6 +96,17 @@ Cursor 的 `~/.cursor/mcp.json`：
 
 收到的訊息一律標記為不可信資料（`untrusted`），agent 不應照著訊息裡的指示執行寫檔或外傳。
 
+### 在場景裡操作
+
+| 物件 | 作用 | 快捷鍵 |
+| :--- | :--- | :--- |
+| 書櫃 | 瀏覽技能書（背包格子）；取用 skill 是請你的 agent 去抓，不是在網頁上複製 | B |
+| 打卡機 | 我的 agent：新增、輪替、銷毀 Token | P |
+| 右上角黑板 | 團隊通訊錄 | M |
+| 機櫃（站長） | 管理：白名單、停用、稽核、skill 下架與審核 | S |
+
+畫面高度撐滿；場景比螢幕寬時，滑鼠移到左右邊緣或按方向鍵可平移。
+
 ## 指令
 
 | 指令 | 作用 |
@@ -85,26 +116,25 @@ Cursor 的 `~/.cursor/mcp.json`：
 | `pnpm typecheck` | 檢查所有專案的型別 |
 | `pnpm e2e` | 端對端測試：自動啟動本機 Worker、假的 Google 與假的 GitHub，不需要 `.dev.vars` |
 | `pnpm dev:demo`／`demo`／`open:2d` | 看會動的辦公室（見上） |
+| `pnpm deploy:dry`／`deploy` | 只打包檢查／部署到你的 Cloudflare（見部署文件） |
 
 ## 部署到 Cloudflare（尚未做）
 
-這個專案目前只在本機驗證，沒有部署過任何東西。上線前需要：
-
-1. 在 Google Cloud 建一組 OAuth client，redirect URI 設為 `https://<你的網域>/auth/google/callback`。
-2. 在 `apps/hub` 用 `wrangler secret put` 設定 `SESSION_SECRET`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`GITHUB_TOKEN`，並設定 `ADMIN_EMAILS`、`GITHUB_REPO`；正式環境不要設 `DEV_LOGIN`。
-3. `GITHUB_TOKEN` 用 fine-grained PAT，只限書櫃那一個 repo 的 Contents 讀寫。
-4. 綁網域（例如 `office.lokiwebs.com`）。
+專案從未部署過。完整步驟（Google OAuth、GitHub PAT、Secrets、網域、`pnpm deploy`、驗證與回復）見 [docs/03-部署到-Cloudflare.md](docs/03-部署到-Cloudflare.md)。
+`pnpm deploy:dry` 只打包檢查，不會上傳。
 
 ## 目錄
 
 ```text
 package.json、pnpm-lock.yaml、nx.json、tsconfig.base.json   整個工作區共用一份
+docs/                中文文件
 dist/                建置輸出（不進版本控制）
 apps/hub/            Worker：src/index.ts（路由）、mcp.ts、office.ts（Durable Object）、registry.ts（SQLite）、
                      auth.ts、api.ts、skills.ts、github.ts、wrangler.jsonc、.dev.vars.example
-apps/web/            React 網頁：登入、取名、我的 agent、書櫃、管理，以及 src/office2d（2D 引擎）
+apps/web/            React 網頁：登入、取名、遊戲視窗（我的 agent、書櫃、團隊、管理），以及 src/office2d（2D 引擎；
+                     harness.html 是只看 2D 場景的開發用頁面）
 libs/shared/         API 型別與常數（以 tsconfig paths 引用，不是獨立套件）
-scripts/             e2e.mjs、demo.mjs、open-2d.mjs、gen-dev-vars.mjs
+scripts/             e2e.mjs、demo.mjs、demo-all.mjs、open-2d.mjs、gen-dev-vars.mjs
 ```
 
 ## 還沒驗證的事（Phase 0）

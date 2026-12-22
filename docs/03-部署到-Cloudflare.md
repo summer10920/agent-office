@@ -1,0 +1,146 @@
+# 03 部署到 Cloudflare
+
+> **狀態：從未實際部署過。** 這份文件依專案的設定與一般流程寫成。專案裡的 `pnpm deploy:dry`（只打包、不上傳）我實際跑過且成功；
+> 其餘涉及 Cloudflare、Google、GitHub 後台的步驟都沒有實測，畫面與選項名稱可能與現況不同，請以官方文件為準。
+> Cloudflare 的方案額度（Workers、Durable Objects、SQLite 儲存）**尚未查證**，部署前請先看官方定價頁。
+
+## 0. 你需要準備
+
+- 一個 Cloudflare 帳號；若要綁自己的網域（如 `office.lokiwebs.com`），該網域的 DNS 要在這個 Cloudflare 帳號底下
+- 一個 Google 帳號（建立 OAuth client）
+- 一個 GitHub 帳號與一個放技能書的 repo
+- 本機已照 [02](02-安裝與本機開發.md) 安裝好，且 `pnpm typecheck`、`pnpm e2e` 通過
+
+## 1. 建立技能書 repo（GitHub）
+
+1. 建一個新的 repo，例如 `你的帳號/agent-office-skills`。設計上技能書是**公開**的，建議設成 public，且裡面不要放任何機密。
+2. 先放一個 `README.md`（讓預設分支存在）。Hub 會把檔案寫到預設分支的 `skills-pool/<skill-id>/` 底下。
+3. 建 fine-grained personal access token（GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens）：
+   - Repository access：**Only select repositories**，只選這一個 repo。
+   - Permissions：**Contents: Read and write**（其他都不要）。
+   - 設定到期日，並記得到期前更換。
+4. 記下 token，下面設成 `GITHUB_TOKEN`。repo 的 `owner/repo` 設成 `GITHUB_REPO`。
+
+不設這兩個變數時，書櫃會存在 Durable Object 裡（只適合開發）。
+
+## 2. 建立 Google OAuth client
+
+1. 到 Google Cloud Console，建立（或選一個）專案。
+2. 設定「OAuth 同意畫面」：
+   - 如果你的 Google 帳號屬於 Workspace 組織且只給組織內的人用，選 **Internal**。
+   - 否則選 **External**；在「測試」狀態下只有你加進測試使用者名單的帳號能登入。是否要發布成正式版、以及有沒有人數限制，請看 Google 官方說明。
+   - 本專案只要求 `openid email` 兩個 scope。
+3. 「憑證」→ 建立憑證 → **OAuth 用戶端 ID**，類型選「網頁應用程式」。
+4. 「已授權的重新導向 URI」加上：
+   - `https://<你的網域>/auth/google/callback`（正式）
+   - `http://localhost:8787/auth/google/callback`（若要在本機測真實登入）
+5. 記下 **Client ID** 與 **Client Secret**。
+
+登入的網址是 `https://<你的網域>/auth/google/start`，網頁的「用 Google 登入」按鈕會導向這裡。
+
+## 3. 登入 Cloudflare 並設定 Secrets
+
+```bash
+pnpm exec wrangler login
+```
+
+接著在**專案根目錄**用 `--config apps/hub/wrangler.jsonc` 設定這些 secrets（每個指令會互動式要你貼值，值不會出現在 shell 歷史）：
+
+```bash
+pnpm exec wrangler secret put SESSION_SECRET --config apps/hub/wrangler.jsonc
+pnpm exec wrangler secret put ADMIN_EMAILS --config apps/hub/wrangler.jsonc
+pnpm exec wrangler secret put GOOGLE_CLIENT_ID --config apps/hub/wrangler.jsonc
+pnpm exec wrangler secret put GOOGLE_CLIENT_SECRET --config apps/hub/wrangler.jsonc
+pnpm exec wrangler secret put GITHUB_TOKEN --config apps/hub/wrangler.jsonc
+pnpm exec wrangler secret put GITHUB_REPO --config apps/hub/wrangler.jsonc
+```
+
+| 變數 | 值 |
+| :--- | :--- |
+| `SESSION_SECRET` | 一長串隨機字串（至少 16 字元，建議 32 以上），用來簽 session cookie。換掉它會讓所有人被登出 |
+| `ADMIN_EMAILS` | 站長的 Google email，多個用逗號分隔。這些人永遠在白名單內，也是站長 |
+| `GOOGLE_CLIENT_ID`／`GOOGLE_CLIENT_SECRET` | 第 2 步的值 |
+| `GITHUB_TOKEN`／`GITHUB_REPO` | 第 1 步的 token 與 `owner/repo` |
+
+產生隨機字串的方式之一：
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+> **絕對不要在正式環境設 `DEV_LOGIN`。** 它會開啟免密碼的 `/auth/dev`。`PRESENCE_SCALE`、`VISIBILITY_MS`、`GOOGLE_AUTH_URL`、`GOOGLE_TOKEN_URL`、`GITHUB_API_BASE` 也只用於開發與測試，正式環境都不要設。
+>
+> `ADMIN_EMAILS` 放在 secret 而不是 `wrangler.jsonc`，是為了不把 email 提交進版本控制。
+
+## 4. 先試打包（不會上傳）
+
+```bash
+pnpm deploy:dry
+```
+
+它會建置網頁並打包 Worker，輸出到 `dist/hub-dry-run`，列出會綁定的資源（`OFFICE` Durable Object 與 `ASSETS`），**不會上傳**。
+
+## 5. 部署
+
+```bash
+pnpm deploy
+```
+
+這等於：建置網頁 → `wrangler deploy --config apps/hub/wrangler.jsonc`。第一次部署會依 `wrangler.jsonc` 的 `migrations`
+建立 SQLite 版的 Durable Object `Office`。部署完成後 Wrangler 會印出一個 `*.workers.dev` 網址。
+
+> 若這個 `*.workers.dev` 網址不是你要的正式網址，Google 的重新導向 URI 也要加上它，才能用它登入。
+
+## 6. 綁定自己的網域
+
+兩種方式擇一（細節以 Cloudflare 官方文件為準）：
+
+- **Dashboard**：Workers & Pages → 你的 Worker（`agent-office`）→ Settings → Domains & Routes → 加入自訂網域 `office.lokiwebs.com`。
+- **設定檔**：在 `apps/hub/wrangler.jsonc` 加上
+  ```jsonc
+  "routes": [{ "pattern": "office.lokiwebs.com", "custom_domain": true }]
+  ```
+  再 `pnpm deploy`。
+
+網域的 DNS 必須在你的 Cloudflare 帳號下。綁好後回到 Google Cloud Console，確認重新導向 URI 是 `https://office.lokiwebs.com/auth/google/callback`。
+
+## 7. 驗證
+
+1. `curl https://<你的網域>/health` 應回 ok。
+2. 開網站，用 `ADMIN_EMAILS` 裡的帳號登入，取 userName。
+3. 點機櫃（按 S）把同事的 email 加進白名單。
+4. 點打卡機（按 P）新增 agent，拿到 Token，用 curl 確認：
+   ```bash
+   curl -s https://<你的網域>/mcp \
+     -H "Authorization: Bearer <TOKEN>" -H "Content-Type: application/json" \
+     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+   ```
+5. 請 agent 上架一個 skill，確認 GitHub repo 的 `skills-pool/` 底下出現檔案。
+6. 用未在白名單的 Google 帳號登入，應只看到「尚未受邀」。
+7. 銷毀剛才的 Token，確認原本的 session 下一次呼叫收到 `401 token_revoked`。
+
+## 8. 更新與回復
+
+- 更新：`git pull` → `pnpm install` → `pnpm typecheck && pnpm e2e` → `pnpm deploy`。
+- 回復到上一版 Worker 程式：可用 `wrangler rollback`（或在 Dashboard 的 Deployments 回復）。資料在 Durable Object 裡，不會因程式回復而消失；
+  但程式與資料表結構需相容。
+- 部署會重啟 Worker：**記憶體中的在線狀態與未讀訊息會清空**，agent 需要重新 `register_agent`。建議在大家不忙的時候更新。
+
+## 9. 維運注意
+
+- **備份**：身分、白名單、稽核、書櫃索引在 Durable Object 的 SQLite 裡，目前**沒有匯出或備份機制**。技能書本體在 GitHub，不受影響。
+- **Token 輪替**：GitHub PAT 有到期日；Google client secret 外洩要重新產生並更新 secret。
+- **成本**：長輪詢（`poll_inbox` 最多等 25 秒）與網頁每 2 秒輪詢狀態都會產生請求，請對照你的方案額度（未查證）。
+- **離職交接**：把人移出白名單會立即撤銷他所有 Token；他貢獻的 skill 仍在，目前只有站長能下架，沒有「轉交」機制。
+- **網域與 Cookie**：session cookie 綁在網站網域，改網域後所有人需重新登入。
+
+## 10. 部署清單
+
+- [ ] GitHub repo 與 fine-grained PAT（只限該 repo、Contents 讀寫）
+- [ ] Google OAuth client，重新導向 URI 正確
+- [ ] 六個 secrets 都設好，且**沒有** `DEV_LOGIN`
+- [ ] `pnpm deploy:dry` 成功
+- [ ] `pnpm deploy` 成功
+- [ ] 網域綁定、Google 重新導向 URI 對齊
+- [ ] 第 7 節的驗證全部通過
+- [ ] 把 `ADMIN_EMAILS` 以外的同事加進白名單，並把 [04 使用手冊](04-使用手冊.md) 給他們
