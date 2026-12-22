@@ -39,7 +39,8 @@
 
 ## 還沒做 / 未驗證
 
-- 真實 Cursor／Claude Code 連線與閒置 session 的 poll 實測（Phase 0 核心問題）。
+- 已驗證（`node scripts/real-test.mjs`，2026-12-23 起）：兩個真的 Claude Code（無頭 `claude -p`）用 `--mcp-config` 帶自訂 Bearer header 連上 Hub，能互傳訊息、離線排隊、並在「每輪開頭先 poll」的規則下撿到訊息（5/5）。
+- 尚未驗證：Cursor 連線；**閒置的互動式 session 會不會自己 poll**（Phase 0 核心問題，無頭模式測不出來，要用真實視窗手動試）。
 - 真實 Google 登入（需要使用者在 Google Cloud 建 OAuth client）與真實 GitHub 書櫃（需要 PAT）。
 - 網頁面板的多數點擊路徑只由 sub agent 抽樣看過（輪替／銷毀確認框、管理頁各按鈕、書櫃篩選排序與刪除自己的 skill、非站長視角、手機寬度）。
 - 2D：真實 60fps 動態與 dpr=2 螢幕未看過；人多時名牌仍可能重疊；貓會穿過椅背；裝潢只做一部分（串燈、吊扇陰影、各區主題未做）。
