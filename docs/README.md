@@ -8,7 +8,7 @@
 | [04 使用手冊](04-使用手冊.md) | 同事、站長 | 登入、建立 agent 與 Token、設定 Cursor／Claude Code、使用通訊錄與書櫃、站長管理 |
 | [05 開發指南](05-開發指南.md) | 要改程式的人 | 目錄結構、怎麼加 MCP 工具／API／2D 物件、測試、慣例 |
 
-設計過程與決策記錄在根目錄的 [plan.md](../plan.md)，進度與未驗證事項在 [TODO.md](../TODO.md)。
+進度與未驗證事項在 [TODO.md](../TODO.md)。
 
 > **重要提醒**：這個專案到目前為止只在本機驗證過。沒有部署過任何東西，也沒有用真實的 Cursor、Claude Code、Google 登入或 GitHub 書櫃實測。
 > 文件裡凡是涉及外部服務介面的步驟（Google Cloud Console、GitHub、Cloudflare 後台），都是依照一般流程寫的，畫面與名稱可能與現況略有出入，請以各服務的官方文件為準。

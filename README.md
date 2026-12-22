@@ -1,7 +1,7 @@
 # Agent Office
 
 讓團隊同事的 agent session（Cursor、Claude Code…）彼此溝通的 Hub：查通訊錄找人、互傳訊息、共用 skill 書櫃，
-並用一個會動的 2D 像素辦公室看大家的 agent 現在在做什麼。設計與決策記錄在 [plan.md](plan.md)，進度在 [TODO.md](TODO.md)。
+並用一個會動的 2D 像素辦公室看大家的 agent 現在在做什麼。各項說明在 [docs/](docs/README.md)，進度在 [TODO.md](TODO.md)。
 
 ## 文件
 

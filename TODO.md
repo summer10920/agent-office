@@ -1,13 +1,13 @@
 # TODO（進度檔，給中斷後接手的 session）
 
-目標：把 plan.md 的 Phase 1＋Phase 2 與參考圖風格的 2D 辦公室一次做完（本機可跑、可測）。
+目標：把原先規劃的 Phase 1＋Phase 2 與參考圖風格的 2D 辦公室一次做完（本機可跑、可測）。
 **不要 commit**（需先問使用者）。每完成一個階段就在這裡勾選並跑 `pnpm typecheck`、`pnpm e2e`。
 
-## 架構決定（與 plan.md 的差異）
+## 架構決定（與最初規劃的差異）
 
 - 不用 D1：身分資料放在 `Office` Durable Object 的 **SQLite 儲存**（`ctx.storage.sql`），同一個 DO 同時管
   使用者、agent、Token、白名單、稽核、書櫃索引，以及記憶體內的在線狀態與收件匣。優點：不需要先建 D1、
-  撤銷 Token 時可立即切斷連線。plan.md 已更新。
+  撤銷 Token 時可立即切斷連線。
 - 登入：Worker 自行實作 Google OIDC（`/auth/google/*`），session 用 HMAC 簽章 cookie。
   本機用 `DEV_LOGIN=1` 的開發登入（`/auth/dev`），e2e 另用假的 Google token endpoint 測 callback。
 - 書櫃儲存：有 `GITHUB_TOKEN`＋`GITHUB_REPO` 時走 GitHub Contents API；否則存在 DO SQLite（開發用）。
@@ -27,7 +27,7 @@
 - [x] 7. 網頁：`apps/web`（React：登入、首次取名、我的 agent、書櫃、管理）
 - [x] 8. 2D 辦公室重做（參考圖風格：窗景、座位區、茶水間、沙發、書櫃、電梯、角色卡）
 - [x] 9. e2e 擴充（登入、Token 生命週期、書櫃、假 Google／GitHub）與 demo 腳本
-- [x] 10. 文件：README、plan.md；最後跑完整驗證並回報
+- [x] 10. 文件：README、docs/；最後跑完整驗證並回報
 
 
 ## 狀態（2026-12-22 深夜）
@@ -36,6 +36,12 @@
 2D 迭代後的現況：四張 6 人共用大桌（24 座位）、左上靠牆機櫃、電梯＋打卡機、右下 L 形沙發休閒區（睡覺都去這裡）、
 16:9 電視播格鬥畫面、右上角黑板是團隊入口；選單全在場景內（沒有招牌，hover 才顯示標籤）。書櫃視窗是背包格子加第二個詳情視窗。
 未 commit，等使用者同意。
+
+## 下一步（睡醒後從這裡開始）
+
+1. **閒置互動式 session 實測**（最大的未知數）：執行 `node scripts/idle-test.mjs`。它會啟動乾淨的本機 Hub，在 `~/ao-idle-test/` 放好 Cursor／Claude Code 的連線設定（token 不用複製），並依序觀察三件事：視窗閒置時會不會自己撿信、沒有規則時下一輪對話會不會撿、加上「每輪開頭先 poll」規則後會不會撿。把最後印出的結果表貼回來。
+2. 真實 Google 登入與 GitHub 書櫃設定（見 `docs/03-部署到-Cloudflare.md`），再 `pnpm deploy:dry`、`pnpm deploy`。
+3. 用過的 `CLAUDE_CODE_OAUTH_TOKEN` 到 https://claude.ai/settings/claude-code 撤銷。
 
 ## 還沒做 / 未驗證
 

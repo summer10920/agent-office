@@ -1,5 +1,5 @@
 // Constants shared by the Worker and the Office Durable Object.
-// Numbers here are initial guesses (see plan.md §11-5); tune after Phase 0 measurements.
+// Numbers here are initial guesses; tune after Phase 0 measurements.
 
 export const COLORS = ["red", "orange", "yellow", "green", "blue", "indigo", "purple"] as const;
 

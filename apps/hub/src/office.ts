@@ -8,7 +8,7 @@ import type { AgentRow, AuthResult, Env, SessionUser, Status, ToolOutcome, Touch
 
 // The single "office". Identity data (users, agents, tokens, allowlist, audit, skill index)
 // lives in the object's SQLite database. Presence and unread messages live in memory on
-// purpose (plan.md §6): a restart drops sessions and unread messages, clients re-initialize.
+// purpose: a restart drops sessions and unread messages, clients re-initialize.
 
 export type Res<T> = { ok: true; data: T } | { ok: false; error: string; message: string };
 

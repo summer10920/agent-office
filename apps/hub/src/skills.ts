@@ -1,6 +1,6 @@
 import type { SkillFile } from "./types";
 
-// Skill shelf rules (plan.md §7): ownership, tombstones, validation, secret scan,
+// Skill shelf rules: ownership, tombstones, validation, secret scan,
 // "unreviewed" marks and sha pinning. File storage is pluggable (GitHub or the DO's SQLite).
 
 export const SKILL_ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
