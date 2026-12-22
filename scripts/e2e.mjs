@@ -485,6 +485,12 @@ async function scenarios(github) {
     check("admin can take down someone else's skill", take.status === 200 && take.json.id_reserved_for === "mei", take.json);
     const web = await loki.api("/api/skills");
     check("web API lists the shelf", Array.isArray(web.json.skills));
+    const long = "Explains how to call the orders API end to end. ".repeat(8).trim();
+    const multi = await a.call("publish_skill", { skill_id: "multi-desc", files: [{ path: "SKILL.md", content: `---\nname: multi-desc\ndescription: >\n  First line of the description\n  and a second line.\n---\n# multi\n` }] });
+    const multi2 = await a.call("publish_skill", { skill_id: "long-desc", files: [{ path: "SKILL.md", content: `---\nname: long-desc\ndescription: ${long}\n---\n# long\n` }] });
+    const shelf = (await loki.api("/api/skills")).json.skills;
+    check("multi-line (block scalar) description is kept whole", multi.data.ok !== false && shelf.find((x) => x.id === "multi-desc")?.summary === "First line of the description and a second line.", shelf.find((x) => x.id === "multi-desc"));
+    check("long description is kept beyond 200 chars", multi2.data.ok !== false && (shelf.find((x) => x.id === "long-desc")?.summary.length ?? 0) === long.length, shelf.find((x) => x.id === "long-desc")?.summary.length);
   }
 
   section("2D state & admin overview");

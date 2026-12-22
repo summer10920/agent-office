@@ -93,15 +93,31 @@ export function validateSkill(skillId: unknown, filesIn: unknown): ValidSkill & 
   return { skillId, files, title, summary, hasScripts };
 }
 
+function unquote(v: string): string {
+  return v.trim().replace(/^(["'])([\s\S]*)\1$/, "$2");
+}
+
+/**
+ * Reads `name` and `description` from the SKILL.md frontmatter. Descriptions may span several lines
+ * (plain continuation lines or YAML block scalars `>` / `|`); they are joined into one readable text.
+ */
 function describe(md: string, fallback: string): { title: string; summary: string } {
   let title = "";
   let summary = "";
   const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(md);
   if (fm) {
-    for (const line of fm[1]!.split(/\r?\n/)) {
-      const m = /^(name|description)\s*:\s*(.+)$/.exec(line.trim());
-      if (m?.[1] === "name") title = m[2]!.replace(/^["']|["']$/g, "");
-      if (m?.[1] === "description") summary = m[2]!.replace(/^["']|["']$/g, "");
+    const lines = fm[1]!.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const m = /^(name|description)\s*:\s*(.*)$/.exec(lines[i]!);
+      if (!m) continue;
+      const first = m[2]!.trim();
+      const block = /^[>|][+-]?$/.test(first);
+      const parts: string[] = block || first === "" ? [] : [first];
+      // Following indented lines belong to the same value.
+      while (i + 1 < lines.length && /^[ \t]+\S/.test(lines[i + 1]!)) parts.push(lines[++i]!.trim());
+      const value = unquote(parts.join(block && first.startsWith("|") ? "\n" : " "));
+      if (m[1] === "name") title = value;
+      else summary = value;
     }
   }
   if (!title) {
@@ -112,7 +128,7 @@ function describe(md: string, fallback: string): { title: string; summary: strin
     const body = md.replace(/^---[\s\S]*?---/, "").split(/\r?\n/).find((l) => l.trim() && !l.startsWith("#"));
     summary = (body ?? "").trim();
   }
-  return { title: title.slice(0, 80), summary: summary.slice(0, 200) };
+  return { title: title.slice(0, 80), summary: summary.slice(0, 1000) };
 }
 
 // ---------- service ----------
