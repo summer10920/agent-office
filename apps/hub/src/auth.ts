@@ -87,13 +87,17 @@ export async function handleAuth(request: Request, env: Env, url: URL): Promise<
   const path = url.pathname;
 
   if (path === "/auth/logout" && request.method === "POST") {
+    const origin = request.headers.get("origin");
+    if (request.headers.get("x-ao-csrf") !== "1" || (origin && origin !== url.origin)) return new Response("csrf", { status: 403 });
     return new Response(JSON.stringify({ ok: true }), {
       headers: { "content-type": "application/json", "set-cookie": cookie(SESSION_COOKIE, "", url, 0) },
     });
   }
 
   if (path === "/auth/dev" && request.method === "GET") {
-    if (env.DEV_LOGIN !== "1") return new Response("Not found", { status: 404 });
+    // Dev login skips Google entirely, so it only ever works on a loopback host, even if DEV_LOGIN leaks into production.
+    const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+    if (env.DEV_LOGIN !== "1" || !loopback) return new Response("Not found", { status: 404 });
     const email = (url.searchParams.get("email") ?? "").trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+$/.test(email)) return new Response("email required", { status: 400 });
     return finishLogin(env, url, `dev:${email}`, email);

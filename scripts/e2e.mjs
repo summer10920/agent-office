@@ -563,6 +563,9 @@ async function scenarios(github) {
     const st4 = new URL((await s4.raw("/auth/google/start")).headers.get("location")).searchParams.get("state");
     check("a bad code is refused", (await s4.raw(`/auth/google/callback?code=bad&state=${st4}`)).headers.get("location") === "/?login=google_error");
     check("dev login can be left on only for development (route exists here)", (await new Web().raw("/auth/dev?email=x@example.test")).status === 302);
+    check("logout needs the CSRF header", (await gina.raw("/auth/logout", { method: "POST", csrf: false })).status === 403 && (await gina.api("/api/me")).status === 200);
+    const hh = await fetch(`${BASE}/health`);
+    check("worker responses carry security headers", hh.headers.get("x-content-type-options") === "nosniff" && hh.headers.get("x-frame-options") === "DENY");
     const lo = await gina.api("/auth/logout", { method: "POST" });
     check("logout clears the session", lo.status === 200 && (await gina.api("/api/me")).status === 401);
   }
