@@ -1,0 +1,22 @@
+{
+  "name": "agent-office",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Agent Office: a hub where a team's agent sessions talk to each other (Nx: Cloudflare Worker + React)",
+  "workspaces": ["apps/*", "libs/*"],
+  "scripts": {
+    "setup": "node scripts/gen-dev-vars.mjs",
+    "dev": "nx run-many -t serve -p hub web --parallel=2",
+    "dev:demo": "nx run-many -t serve-demo -p hub --parallel=1",
+    "build": "nx run web:build",
+    "typecheck": "nx run-many -t typecheck",
+    "e2e": "nx run hub:e2e",
+    "demo": "node scripts/demo.mjs",
+    "open:2d": "node scripts/open-2d.mjs"
+  },
+  "devDependencies": {
+    "nx": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

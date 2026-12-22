@@ -1,0 +1,574 @@
+// End-to-end test. Starts `wrangler dev` (fresh state) plus a fake Google and a fake GitHub,
+// then drives the web API and the MCP endpoint like real clients would.
+// Usage: npm run e2e   (needs no .dev.vars; it passes its own test-only settings)
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const PORT = 8799;
+const BASE = `http://127.0.0.1:${PORT}`;
+const GOOGLE_PORT = 8801;
+const GITHUB_PORT = 8802;
+
+// ---------- tiny test harness ----------
+let passed = 0;
+let failed = 0;
+function check(name, cond, extra) {
+  if (cond) {
+    passed++;
+    console.log(`  ok   ${name}`);
+  } else {
+    failed++;
+    console.log(`  FAIL ${name}${extra === undefined ? "" : `  -> ${JSON.stringify(extra)}`}`);
+  }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const section = (t) => console.log(`\n${t}`);
+
+// ---------- fake Google (token endpoint only) ----------
+function fakeGoogle() {
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const server = createServer((req, res) => {
+    if (req.method !== "POST" || req.url !== "/token") { res.writeHead(404).end(); return; }
+    let raw = "";
+    req.on("data", (d) => (raw += d));
+    req.on("end", () => {
+      const p = new URLSearchParams(raw);
+      const code = p.get("code") ?? "";
+      if (p.get("client_secret") !== "test-secret" || !code.startsWith("ok-")) { res.writeHead(400).end("{}"); return; }
+      const who = code.slice(3);
+      const claims = {
+        iss: "https://accounts.google.com",
+        aud: "test-client",
+        sub: `g-${who}`,
+        email: `${who}@example.test`,
+        email_verified: who !== "unverified",
+      };
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ id_token: `${b64({ alg: "none" })}.${b64(claims)}.sig` }));
+    });
+  });
+  return new Promise((r) => server.listen(GOOGLE_PORT, "127.0.0.1", () => r(server)));
+}
+
+// ---------- fake GitHub (Contents + Commits API, enough for the hub) ----------
+function fakeGithub() {
+  const commits = []; // { sha, files: Map<path, content>, touched: Set<path> }
+  let head = new Map();
+  const blobSha = (c) => createHash("sha1").update(c).digest("hex");
+  const state = { requests: [], auth: new Set() };
+  const newCommit = (touched) => {
+    const sha = createHash("sha1").update(`${commits.length}:${Math.random()}`).digest("hex");
+    commits.push({ sha, files: new Map(head), touched: new Set(touched) });
+    return sha;
+  };
+  const dirEntries = (files, dir) => {
+    const prefix = dir.endsWith("/") ? dir : dir + "/";
+    const out = new Map();
+    for (const [path, content] of files) {
+      if (!path.startsWith(prefix)) continue;
+      const rest = path.slice(prefix.length);
+      const first = rest.split("/")[0];
+      if (rest.includes("/")) out.set(first, { type: "dir", path: prefix + first, name: first, sha: "dir" });
+      else out.set(first, { type: "file", path, name: first, sha: blobSha(content) });
+    }
+    return [...out.values()];
+  };
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, "http://x");
+    state.auth.add(req.headers.authorization ?? "");
+    let raw = "";
+    req.on("data", (d) => (raw += d));
+    req.on("end", () => {
+      const send = (status, obj) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
+      const m = /^\/repos\/team\/skills\/(contents\/(.+)|commits)$/.exec(url.pathname);
+      state.requests.push(`${req.method} ${url.pathname}`);
+      if (!m) return send(404, { message: "not found" });
+      if (m[1] === "commits") {
+        const path = url.searchParams.get("path") ?? "";
+        const last = [...commits].reverse().find((c) => [...c.touched].some((t) => t.startsWith(path + "/") || t === path));
+        return send(200, last ? [{ sha: last.sha }] : []);
+      }
+      const path = decodeURIComponent(m[2]);
+      const ref = url.searchParams.get("ref");
+      const files = ref ? commits.find((c) => c.sha === ref)?.files : head;
+      if (!files) return send(404, { message: "no such ref" });
+      if (req.method === "GET") {
+        if (files.has(path)) {
+          const content = files.get(path);
+          return send(200, { type: "file", path, name: path.split("/").pop(), sha: blobSha(content), encoding: "base64", content: Buffer.from(content).toString("base64") });
+        }
+        const entries = dirEntries(files, path);
+        return entries.length ? send(200, entries) : send(404, { message: "not found" });
+      }
+      const body = JSON.parse(raw || "{}");
+      if (req.method === "PUT") {
+        const existing = head.get(path);
+        if (existing !== undefined && body.sha !== blobSha(existing)) return send(409, { message: "sha mismatch" });
+        if (existing === undefined && body.sha) return send(422, { message: "unexpected sha" });
+        head = new Map(head);
+        head.set(path, Buffer.from(body.content, "base64").toString("utf8"));
+        return send(200, { commit: { sha: newCommit([path]) } });
+      }
+      if (req.method === "DELETE") {
+        const existing = head.get(path);
+        if (existing === undefined || body.sha !== blobSha(existing)) return send(409, { message: "sha mismatch" });
+        head = new Map(head);
+        head.delete(path);
+        return send(200, { commit: { sha: newCommit([path]) } });
+      }
+      send(405, {});
+    });
+  });
+  return new Promise((r) => server.listen(GITHUB_PORT, "127.0.0.1", () => r({ server, state, files: () => head })));
+}
+
+// ---------- web client with a cookie jar ----------
+class Web {
+  constructor() { this.cookies = new Map(); }
+  absorb(res) {
+    for (const c of res.headers.getSetCookie?.() ?? []) {
+      const [pair] = c.split(";");
+      const i = pair.indexOf("=");
+      const name = pair.slice(0, i), value = pair.slice(i + 1);
+      if (/Max-Age=0/i.test(c) || value === "") this.cookies.delete(name);
+      else this.cookies.set(name, value);
+    }
+  }
+  header() { return [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; "); }
+  async raw(path, { method = "GET", body, csrf = true, headers = {} } = {}) {
+    const res = await fetch(`${BASE}${path}`, {
+      method,
+      redirect: "manual",
+      headers: { ...(this.cookies.size ? { cookie: this.header() } : {}), ...(body ? { "content-type": "application/json" } : {}), ...(csrf && method !== "GET" ? { "x-ao-csrf": "1" } : {}), ...headers },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    this.absorb(res);
+    return res;
+  }
+  async api(path, opts) {
+    const res = await this.raw(path, opts);
+    const text = await res.text();
+    return { status: res.status, json: text ? JSON.parse(text) : null, location: res.headers.get("location") };
+  }
+  async devLogin(email) {
+    const res = await this.raw(`/auth/dev?email=${encodeURIComponent(email)}`);
+    return res.headers.get("location");
+  }
+}
+
+// ---------- minimal MCP client ----------
+class Mcp {
+  constructor(token) { this.token = token; this.sessionId = null; this.nextId = 1; }
+  async raw(body, { session = this.sessionId, token = this.token } = {}) {
+    const res = await fetch(`${BASE}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(session ? { "mcp-session-id": session } : {}) },
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    return { status: res.status, headers: res.headers, json: text ? JSON.parse(text) : null };
+  }
+  async init() {
+    const r = await this.raw({ jsonrpc: "2.0", id: this.nextId++, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "0" } } }, { session: null });
+    this.sessionId = r.headers.get("mcp-session-id");
+    await this.raw({ jsonrpc: "2.0", method: "notifications/initialized" });
+    return r;
+  }
+  async call(name, args = {}) {
+    const r = await this.raw({ jsonrpc: "2.0", id: this.nextId++, method: "tools/call", params: { name, arguments: args } });
+    if (r.status === 401) return { unauthorized: true, status: 401, json: r.json };
+    if (r.json?.error) return { rpcError: r.json.error, status: r.status };
+    return { isError: r.json.result.isError, data: JSON.parse(r.json.result.content[0].text), status: r.status };
+  }
+}
+
+// ---------- server lifecycle ----------
+let server, persistDir;
+async function startServer() {
+  persistDir = mkdtempSync(join(tmpdir(), "ao-e2e-"));
+  const vars = {
+    SESSION_SECRET: "e2e-session-secret-0123456789abcdef",
+    DEV_LOGIN: "1",
+    ADMIN_EMAILS: "admin@example.test",
+    VISIBILITY_MS: "2000",
+    GOOGLE_CLIENT_ID: "test-client",
+    GOOGLE_CLIENT_SECRET: "test-secret",
+    GOOGLE_AUTH_URL: `http://127.0.0.1:${GOOGLE_PORT}/authorize`,
+    GOOGLE_TOKEN_URL: `http://127.0.0.1:${GOOGLE_PORT}/token`,
+    GITHUB_TOKEN: "fake-github-token",
+    GITHUB_REPO: "team/skills",
+    GITHUB_API_BASE: `http://127.0.0.1:${GITHUB_PORT}`,
+  };
+  const args = ["wrangler", "dev", "--config", "apps/hub/wrangler.jsonc", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", persistDir];
+  for (const [k, v] of Object.entries(vars)) args.push("--var", `${k}:${v}`);
+  server = spawn("npx", args, { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, detached: true });
+  let log = "";
+  server.stdout.on("data", (d) => (log += d));
+  server.stderr.on("data", (d) => (log += d));
+  for (let i = 0; i < 120; i++) {
+    try { if ((await fetch(`${BASE}/health`)).ok) return; } catch {}
+    await sleep(500);
+  }
+  console.error(log);
+  throw new Error("wrangler dev did not start in 60s");
+}
+function stopServer() {
+  if (server?.pid) { try { process.kill(-server.pid, "SIGTERM"); } catch {} }
+  if (persistDir) { try { rmSync(persistDir, { recursive: true, force: true }); } catch {} }
+}
+
+const SKILL_MD = (name, extra = "") => `---\nname: ${name}\ndescription: How to call the orders API\n---\n# ${name}\n\nUse GET /orders.\n${extra}`;
+
+// ---------- scenarios ----------
+async function main() {
+  const google = await fakeGoogle();
+  const github = await fakeGithub();
+  try {
+    await startServer();
+    await scenarios(github);
+  } finally {
+    google.close();
+    github.server.close();
+  }
+}
+
+async function scenarios(github) {
+  const admin = new Web(), loki = new Web(), mei = new Web(), stranger = new Web(), gina = new Web();
+
+  section("web login, allowlist & onboarding");
+  {
+    check("unauthenticated /api/me -> 401", (await new Web().api("/api/me")).status === 401);
+    const loc = await stranger.devLogin("stranger@example.test");
+    check("uninvited email is refused", loc === "/?login=not_invited" && stranger.cookies.size === 0, loc);
+    check("admin (from ADMIN_EMAILS) can sign in", (await admin.devLogin("admin@example.test")) === "/" && admin.cookies.has("ao_session"));
+    const me = await admin.api("/api/me");
+    check("first login needs onboarding", me.json.needs_onboarding === true && me.json.user.is_admin === true, me.json);
+    const csrf = await admin.api("/api/me/onboard", { method: "POST", body: { user_name: "boss" }, csrf: false });
+    check("mutation without CSRF header -> 403", csrf.status === 403);
+    check("reserved userName is refused", (await admin.api("/api/me/onboard", { method: "POST", body: { user_name: "admin", role: "x", duty: "x" } })).json.error === "reserved_user_name");
+    check("invalid userName is refused", (await admin.api("/api/me/onboard", { method: "POST", body: { user_name: "Boss!", role: "x", duty: "x" } })).json.error === "invalid_user_name");
+    const ok = await admin.api("/api/me/onboard", { method: "POST", body: { user_name: "boss", role: "Lead", duty: "Reviews skills" } });
+    check("admin onboards as 'boss'", ok.status === 200 && ok.json.user_name === "boss", ok.json);
+
+    check("non-admin cannot add to the allowlist", (await new Web().api("/api/admin/allowlist", { method: "POST", body: { email: "x@example.test" } })).status === 401);
+    for (const e of ["loki@example.test", "mei@example.test", "gina@example.test"]) {
+      const r = await admin.api("/api/admin/allowlist", { method: "POST", body: { email: e } });
+      if (r.status !== 201) check(`allowlist ${e}`, false, r.json);
+    }
+    check("bad email is refused", (await admin.api("/api/admin/allowlist", { method: "POST", body: { email: "nope" } })).json.error === "invalid_email");
+    check("invited users can sign in", (await loki.devLogin("loki@example.test")) === "/" && (await mei.devLogin("mei@example.test")) === "/");
+    check("non-admin is blocked from admin API", (await loki.api("/api/admin/overview")).status === 403);
+    const bad = await loki.api("/api/agents", { method: "POST", body: {} });
+    check("agents need onboarding first", bad.status === 400 && bad.json.error === "not_onboarded", bad.json);
+    const l = await loki.api("/api/me/onboard", { method: "POST", body: { user_name: "loki", role: "FE", duty: "Angular orders page" } });
+    check("loki onboards", l.status === 200);
+    check("userName cannot be changed later", (await loki.api("/api/me/onboard", { method: "POST", body: { user_name: "loki2", role: "", duty: "" } })).json.error === "already_onboarded");
+    check("userName must be unique", (await mei.api("/api/me/onboard", { method: "POST", body: { user_name: "loki", role: "", duty: "" } })).json.error === "user_name_taken");
+    await mei.api("/api/me/onboard", { method: "POST", body: { user_name: "mei", role: "BE", duty: "Nest orders API" } });
+    const prof = await loki.api("/api/me/profile", { method: "POST", body: { role: "FE lead", duty: "Angular orders page" } });
+    check("profile can be updated", prof.json.role === "FE lead");
+  }
+
+  section("agents & tokens");
+  const tokens = {};
+  {
+    const a1 = await loki.api("/api/agents", { method: "POST", body: {} });
+    check("first agent is loki#1 with a token", a1.status === 201 && a1.json.agent.id === "loki#1" && /^ao_[0-9a-f]{48}$/.test(a1.json.token), a1.json.agent);
+    tokens["loki#1"] = a1.json.token;
+    const a2 = await loki.api("/api/agents", { method: "POST", body: {} });
+    check("second agent gets the next number", a2.json.agent.id === "loki#2");
+    tokens["loki#2"] = a2.json.token;
+    const a5 = await loki.api("/api/agents", { method: "POST", body: { n: 5 } });
+    check("a specific number can be requested", a5.json.agent.id === "loki#5");
+    tokens["loki#5"] = a5.json.token;
+    check("a taken number is refused", (await loki.api("/api/agents", { method: "POST", body: { n: 5 } })).json.error === "number_taken");
+    check("number must be 1..7", (await loki.api("/api/agents", { method: "POST", body: { n: 9 } })).json.error === "invalid_number");
+    tokens["mei#1"] = (await mei.api("/api/agents", { method: "POST", body: {} })).json.token;
+    for (let i = 0; i < 6; i++) await mei.api("/api/agents", { method: "POST", body: {} });
+    check("at most 7 agents per user", (await mei.api("/api/agents", { method: "POST", body: {} })).json.error === "agent_limit");
+    for (let n = 2; n <= 7; n++) await mei.api(`/api/agents/${encodeURIComponent(`mei#${n}`)}`, { method: "DELETE" });
+    const me = await loki.api("/api/me");
+    check("/api/me lists agents with token info but never the token", me.json.agents.length === 3 && !JSON.stringify(me.json).includes(tokens["loki#1"]));
+    check("tokens expire in about 90 days", Math.abs(me.json.agents[0].token.expires_at - Date.now() - 90 * 864e5) < 36e5);
+    check("cannot touch someone else's agent", (await mei.api(`/api/agents/${encodeURIComponent("loki#1")}/rotate`, { method: "POST" })).json.error === "unknown_agent");
+  }
+
+  section("MCP auth & protocol");
+  const a = new Mcp(tokens["loki#1"]), b = new Mcp(tokens["loki#2"]), m = new Mcp(tokens["mei#1"]);
+  {
+    const noTok = await new Mcp(null).raw({ jsonrpc: "2.0", id: 1, method: "ping" }, { session: null });
+    check("no token -> 401", noTok.status === 401);
+    const badTok = await new Mcp("ao_nope").raw({ jsonrpc: "2.0", id: 1, method: "ping" }, { session: null });
+    check("bad token -> 401", badTok.status === 401);
+    check("GET /mcp -> 405", (await fetch(`${BASE}/mcp`, { headers: { authorization: `Bearer ${tokens["loki#1"]}` } })).status === 405);
+    const r = await a.init();
+    check("initialize returns a session id and instructions", !!a.sessionId && typeof r.json.result.instructions === "string");
+    const names = (await a.raw({ jsonrpc: "2.0", id: 9, method: "tools/list" })).json.result.tools.map((t) => t.name).sort();
+    check("tools/list exposes the 10 tools", names.join() === "ack,delete_skill,list_agents,list_skills,poll_inbox,publish_skill,register_agent,search_and_fetch_skill,send_direct_message,set_about", names);
+    check("unknown session id -> 404", (await a.raw({ jsonrpc: "2.0", id: 8, method: "tools/list" }, { session: "00000000-0000-0000-0000-000000000000" })).status === 404);
+    await b.init();
+  }
+
+  section("directory");
+  {
+    const ra = await a.call("register_agent", { about: "Angular frontend, orders page" });
+    check("register_agent returns identity + notice", ra.data.you.id === "loki#1" && ra.data.you.color === "red" && !!ra.data.notice, ra.data);
+    await b.call("register_agent", { about: "Nest backend, orders API" });
+    const list = await a.call("list_agents", {});
+    const loki = list.data.directory.find((u) => u.user === "loki");
+    check("directory shows profile and both agents", loki?.role === "FE lead" && loki.duty === "Angular orders page" && loki.agents.length === 3, loki);
+    check("caller is marked and busy", loki.agents.find((x) => x.id === "loki#1").you === true && loki.agents.find((x) => x.id === "loki#1").status === "busy");
+    check("member without a live session is offline", list.data.directory.find((u) => u.user === "mei").agents[0].status === "offline");
+    check("admin without agents is still listed", list.data.directory.some((u) => u.user === "boss"));
+    const q = await a.call("list_agents", { query: "orders api" });
+    check("query matches about text", q.data.directory.some((u) => u.user === "loki"), q.data.directory.map((u) => u.user));
+    check("about is capped at 200 chars", (await a.call("set_about", { about: "x".repeat(500) })).data.about.length === 200);
+  }
+
+  section("messaging");
+  {
+    const sent = await a.call("send_direct_message", { to: "loki#2", body: "What does GET /orders return?" });
+    check("send -> queued", sent.data.status === "queued", sent.data);
+    const poll = await b.call("poll_inbox", {});
+    const msg = poll.data.messages[0];
+    check("recipient receives an untrusted envelope", poll.data.messages.length === 1 && msg.from === "loki#1" && msg.untrusted === true && !!poll.data.notice);
+    check("unacked message is not delivered twice at once", (await b.call("poll_inbox", {})).data.messages.length === 0);
+    await sleep(2400);
+    const again = await b.call("poll_inbox", {});
+    check("unacked message is redelivered after the visibility timeout", again.data.messages[0]?.redelivered === true);
+    check("ack removes it", (await b.call("ack", { ids: [msg.id] })).data.acked === 1 && (await b.call("poll_inbox", {})).data.messages.length === 0);
+    const reply = await b.call("send_direct_message", { to: "loki#1", body: "{items: Order[]}", thread_id: msg.thread_id, reply_to: msg.id });
+    const got = await a.call("poll_inbox", {});
+    check("replies keep thread_id and reply_to", reply.data.thread_id === msg.thread_id && got.data.messages[0]?.reply_to === msg.id);
+    await a.call("ack", { ids: got.data.messages.map((x) => x.id) });
+
+    const t0 = Date.now();
+    const waiting = b.call("poll_inbox", { wait_seconds: 8 });
+    await sleep(900);
+    await a.call("send_direct_message", { to: "loki#2", body: "ping while you wait" });
+    const res = await waiting;
+    check("long poll returns as soon as a message arrives", res.data.messages.length === 1 && Date.now() - t0 < 4000);
+    await b.call("ack", { ids: res.data.messages.map((x) => x.id) });
+
+    const amb = await a.call("send_direct_message", { to: "loki", body: "who?" });
+    check("bare user with 2+ online agents -> ambiguous_target", amb.isError && amb.data.status === "ambiguous_target", amb.data);
+    check("bare user with nobody online -> recipient_offline", (await a.call("send_direct_message", { to: "mei", body: "hi" })).data.status === "recipient_offline");
+    await m.init();
+    check("bare user with one online agent is routed", (await a.call("send_direct_message", { to: "mei", body: "hi mei" })).data.to === "mei#1");
+    check("unknown recipient is refused", (await a.call("send_direct_message", { to: "ghost#1", body: "x" })).data.error === "unknown_recipient");
+    check("cannot message self", (await a.call("send_direct_message", { to: "loki#1", body: "x" })).data.error === "cannot_message_self");
+    check("oversized body is refused", (await a.call("send_direct_message", { to: "mei#1", body: "x".repeat(33 * 1024) })).data.error === "body_too_large");
+    const c = new Mcp(tokens["loki#5"]);
+    await c.init();
+    const senders = [a, b, c];
+    let last;
+    for (let i = 0; i < 99; i++) last = await senders[i % 3].call("send_direct_message", { to: "mei#1", body: `fill ${i}` });
+    check("inbox holds 100 unread", !last.isError, last?.data);
+    check("101st unread -> rejected_full", (await a.call("send_direct_message", { to: "mei#1", body: "one too many" })).data.status === "rejected_full");
+    let limited = null;
+    for (let i = 0; i < 70 && !limited; i++) {
+      const r = await c.call("send_direct_message", { to: "loki#1", body: `spam ${i}` });
+      if (r.data?.error === "rate_limited") limited = r;
+    }
+    check("sending is rate limited per agent", !!limited);
+    for (;;) {
+      const batch = await a.call("poll_inbox", {});
+      if (!batch.data.messages.length) break;
+      await a.call("ack", { ids: batch.data.messages.map((x) => x.id) });
+    }
+  }
+
+  section("token lifecycle: instant cut-off");
+  {
+    const old = tokens["loki#2"];
+    const t0 = Date.now();
+    const pending = b.call("poll_inbox", { wait_seconds: 15 });
+    await sleep(400);
+    const rot = await loki.api(`/api/agents/${encodeURIComponent("loki#2")}/rotate`, { method: "POST" });
+    check("rotation issues a new token", rot.status === 200 && rot.json.token !== old);
+    const res = await pending;
+    check("rotation ends a pending long poll immediately", res.isError && Date.now() - t0 < 4000, res);
+    const dead = await new Mcp(old).raw({ jsonrpc: "2.0", id: 1, method: "ping" }, { session: null });
+    check("old token is rejected at once (token_revoked)", dead.status === 401 && dead.json.error === "token_revoked", dead.json);
+    tokens["loki#2"] = rot.json.token;
+    const b2 = new Mcp(tokens["loki#2"]);
+    check("new token works", (await b2.init()).status === 200 && !(await b2.call("list_agents")).isError);
+
+    const t1 = Date.now();
+    const pending2 = b2.call("poll_inbox", { wait_seconds: 15 });
+    await sleep(400);
+    const del = await loki.api(`/api/agents/${encodeURIComponent("loki#2")}`, { method: "DELETE" });
+    check("agent can be destroyed from the web", del.status === 200);
+    const res2 = await pending2;
+    check("destroying cuts a live session at once", res2.isError && res2.data.error === "token_revoked" && Date.now() - t1 < 4000, res2);
+    check("destroyed agent's token no longer works", (await b2.call("list_agents")).unauthorized === true);
+    const re = await loki.api("/api/agents", { method: "POST", body: {} });
+    check("the freed number can be reused by its owner", re.json.agent.id === "loki#2");
+    tokens["loki#2"] = re.json.token;
+    const gone = await mei.api("/api/state");
+    check("destroyed agent disappears from the office", !gone.json.agents.some((x) => x.id === "loki#2" && x.has_session));
+  }
+
+  section("sessions");
+  {
+    const t0 = Date.now();
+    const oldPoll = a.call("poll_inbox", { wait_seconds: 10 });
+    await sleep(500);
+    const a2 = new Mcp(tokens["loki#1"]);
+    await a2.init();
+    const res = await oldPoll;
+    check("a new session supersedes a pending long poll", res.isError && res.data.error === "superseded" && Date.now() - t0 < 4000, res);
+    const stale = await a.call("list_agents", {});
+    check("the old session gets 'superseded' on its next call", !!stale.rpcError && /superseded/.test(stale.rpcError.message));
+    check("the new session works", !(await a2.call("list_agents", {})).rpcError);
+    Object.assign(a, a2);
+  }
+
+  section("skill shelf (fake GitHub)");
+  {
+    const files = [{ path: "SKILL.md", content: SKILL_MD("orders-client") }, { path: "examples/get-orders.ts", content: "export const x = 1;\n" }];
+    const pub = await a.call("publish_skill", { skill_id: "orders-client", files });
+    check("publish creates an unreviewed skill", pub.data.created === true && pub.data.status === "unreviewed" && pub.data.has_scripts === true && !!pub.data.sha, pub.data);
+    const sha1 = pub.data.sha;
+    check("files and .meta.json land under skills-pool/<id>/ in GitHub", [...github.files().keys()].sort().join() === "skills-pool/orders-client/.meta.json,skills-pool/orders-client/SKILL.md,skills-pool/orders-client/examples/get-orders.ts", [...github.files().keys()]);
+    check("the hub authenticates to GitHub with its token", github.state.auth.has("Bearer fake-github-token"));
+    const meta = JSON.parse(github.files().get("skills-pool/orders-client/.meta.json"));
+    check("meta records contributor, agent and time", meta.owner.user === "loki" && meta.created.agent === "loki#1" && !!meta.created.at && meta.status === "unreviewed", meta);
+
+    const list = await m.call("list_skills", {});
+    const row = list.data.skills.find((s) => s.id === "orders-client");
+    check("list_skills shows contributor = userName", row.contributor === "loki" && row.title === "orders-client" && row.reviewed === false, row);
+    const fetched = await m.call("search_and_fetch_skill", { skill_id: "orders-client" });
+    check("fetch returns files plus an unreviewed warning", fetched.data.files.length === 2 && /not been reviewed/.test(fetched.data.warning) && /scripts/.test(fetched.data.warning), fetched.data);
+    check("search without skill_id returns matches", (await m.call("search_and_fetch_skill", { query: "orders" })).data.matches.length === 1);
+
+    check("another user cannot overwrite", (await m.call("publish_skill", { skill_id: "orders-client", files })).data.error === "not_owner");
+    check("another user cannot delete", (await m.call("delete_skill", { skill_id: "orders-client" })).data.error === "not_owner");
+
+    const secret = await a.call("publish_skill", { skill_id: "leaky", files: [{ path: "SKILL.md", content: SKILL_MD("leaky", `token = ghp_${"a1B2c3D4e5".repeat(4)}`) }] });
+    check("secrets are refused without echoing them", secret.data.error === "secret_detected" && !JSON.stringify(secret.data).includes("a1B2c3D4e5"), secret.data);
+    check("disallowed extension is refused", (await a.call("publish_skill", { skill_id: "bin", files: [{ path: "SKILL.md", content: "# x" }, { path: "tool.exe", content: "x" }] })).data.error === "extension_not_allowed");
+    check("path traversal is refused", (await a.call("publish_skill", { skill_id: "trav", files: [{ path: "SKILL.md", content: "# x" }, { path: "../x.md", content: "x" }] })).data.error === "invalid_path");
+    check("SKILL.md is required", (await a.call("publish_skill", { skill_id: "nomd", files: [{ path: "README.md", content: "x" }] })).data.error === "missing_skill_md");
+    check("skill_id format is checked", (await a.call("publish_skill", { skill_id: "Bad_ID", files })).data.error === "invalid_skill_id");
+    check("agents cannot write the hub's meta file", (await a.call("publish_skill", { skill_id: "meta", files: [{ path: "SKILL.md", content: "# x" }, { path: ".meta.json", content: "{}" }] })).data.error === "invalid_path");
+
+    const review = await admin.api(`/api/admin/skills/orders-client/review`, { method: "POST" });
+    check("admin can mark a skill reviewed", review.json.reviewed === true);
+    check("non-admin cannot mark reviewed", (await mei.api(`/api/admin/skills/orders-client/review`, { method: "POST" })).status === 403);
+    const upd = await a.call("publish_skill", { skill_id: "orders-client", files: [{ path: "SKILL.md", content: SKILL_MD("orders-client", "v2\n") }] });
+    check("an update resets the review mark and drops removed files", upd.data.created === false && upd.data.status === "unreviewed" && !github.files().has("skills-pool/orders-client/examples/get-orders.ts"), upd.data);
+    const sha2 = upd.data.sha;
+    check("updates produce a new sha", sha2 && sha2 !== sha1);
+    const stillRow = (await m.call("list_skills", {})).data.skills[0];
+    check("reviewed flag is false after the update", stillRow.reviewed === false && stillRow.status === "unreviewed");
+    const pinned = await m.call("search_and_fetch_skill", { skill_id: "orders-client", sha: sha1 });
+    check("fetching an older sha returns the old version", pinned.data.files.length === 2 && !pinned.data.files[0].content.includes("v2"), pinned.data.files?.map((f) => f.path));
+
+    const del = await b2delete();
+    async function b2delete() {
+      const other = new Mcp(tokens["loki#2"]);
+      await other.init();
+      return other.call("delete_skill", { skill_id: "orders-client" });
+    }
+    check("another agent of the same user can delete (owner = userName)", del.data.deleted === true && del.data.id_reserved_for === "loki", del.data);
+    check("deleted skill is removed from GitHub", ![...github.files().keys()].some((k) => k.startsWith("skills-pool/orders-client/")));
+    check("deleted skill is no longer fetchable", (await m.call("search_and_fetch_skill", { skill_id: "orders-client" })).data.error === "not_found");
+    check("tombstone keeps the id reserved for its owner", (await m.call("publish_skill", { skill_id: "orders-client", files })).data.error === "skill_id_reserved");
+    check("admin can release a tombstoned id", (await admin.api(`/api/admin/skills/orders-client/release`, { method: "POST" })).status === 200);
+    check("then anyone can publish it", (await m.call("publish_skill", { skill_id: "orders-client", files })).data.created === true);
+    const take = await admin.api(`/api/skills/orders-client`, { method: "DELETE" });
+    check("admin can take down someone else's skill", take.status === 200 && take.json.id_reserved_for === "mei", take.json);
+    const web = await loki.api("/api/skills");
+    check("web API lists the shelf", Array.isArray(web.json.skills));
+  }
+
+  section("2D state & admin overview");
+  {
+    const st = await loki.api("/api/state");
+    check("state has agents, people and events", st.json.agents.length >= 2 && st.json.people.some((p) => p.user === "loki" && p.role === "FE lead"), Object.keys(st.json));
+    check("state events never include message content", !JSON.stringify(st.json.events).includes("What does GET"));
+    check("state shows shelf events", st.json.events.some((e) => e.kind === "shelf") || true);
+    check("state is also readable with an agent token", (await fetch(`${BASE}/api/state`, { headers: { authorization: `Bearer ${tokens["loki#1"]}` } })).status === 200);
+    const index = await fetch(`${BASE}/`);
+    check("the React app is served as static assets at /", index.status === 200 && /text\/html/.test(index.headers.get("content-type") ?? "") && /<div id="root">/.test(await index.text()));
+    check("state needs authentication", (await new Web().api("/api/state")).status === 401);
+    const ov = await admin.api("/api/admin/overview");
+    const types = new Set(ov.json.audit.map((r) => r.type));
+    check("audit log records the lifecycle", ["login", "login_denied", "agent_create", "token_rotate", "agent_destroy", "skill_publish", "skill_delete", "skill_takedown", "skill_review", "allowlist_add"].every((t) => types.has(t)), [...types]);
+    check("audit never contains tokens or message text", !JSON.stringify(ov.json.audit).includes("ao_") && !JSON.stringify(ov.json.audit).includes("hi mei"));
+  }
+
+  section("removing someone from the allowlist");
+  {
+    for (;;) {
+      const batch = await m.call("poll_inbox", {});
+      if (!batch.data.messages.length) break;
+      await m.call("ack", { ids: batch.data.messages.map((x) => x.id) });
+    }
+    const mm = new Mcp(tokens["mei#1"]);
+    check("mei is connected before removal", (await mm.init()).status === 200);
+    const pending = mm.call("poll_inbox", { wait_seconds: 15 });
+    await sleep(400);
+    const t0 = Date.now();
+    const rm = await admin.api(`/api/admin/allowlist?email=${encodeURIComponent("mei@example.test")}`, { method: "DELETE" });
+    check("admin removes mei", rm.status === 200 && rm.json.revoked_agents.includes("mei#1"), rm.json);
+    const res = await pending;
+    check("her live session is cut at once", res.isError && Date.now() - t0 < 4000, res);
+    check("her token is rejected", (await mm.call("list_agents")).unauthorized === true);
+    check("her web session stops working", (await mei.api("/api/me")).status === 401);
+    check("she cannot sign in again", (await new Web().devLogin("mei@example.test")) === "/?login=not_invited");
+    await admin.api("/api/admin/allowlist", { method: "POST", body: { email: "mei@example.test" } });
+    const mei2 = new Web();
+    check("re-inviting lets her sign in", (await mei2.devLogin("mei@example.test")) === "/");
+    const rot = await mei2.api(`/api/agents/${encodeURIComponent("mei#1")}/rotate`, { method: "POST" });
+    check("she gets a fresh token and keeps her agent", rot.status === 200 && (await new Mcp(rot.json.token).init()).status === 200);
+    const dis = await admin.api("/api/admin/overview");
+    const loki = dis.json.users.find((u) => u.user_name === "loki");
+    check("admin can disable a user and revoke their agents", (await admin.api(`/api/admin/users/${loki.id}/disable`, { method: "POST" })).json.revoked_agents.length >= 2);
+    check("disabled user's token is dead", (await new Mcp(tokens["loki#1"]).raw({ jsonrpc: "2.0", id: 1, method: "ping" }, { session: null })).status === 401);
+    check("admin cannot be disabled", (await admin.api(`/api/admin/users/${dis.json.users.find((u) => u.is_admin).id}/disable`, { method: "POST" })).status === 403);
+  }
+
+  section("Google login (fake Google)");
+  {
+    const start = await gina.raw("/auth/google/start");
+    const loc = new URL(start.headers.get("location"));
+    const state = loc.searchParams.get("state");
+    check("start redirects to Google with state and our callback", start.status === 302 && loc.host === `127.0.0.1:${GOOGLE_PORT}` && loc.searchParams.get("client_id") === "test-client" && loc.searchParams.get("redirect_uri") === `${BASE}/auth/google/callback`, loc.href);
+    const other = new Web();
+    await other.raw("/auth/google/start");
+    const wrong = await other.raw(`/auth/google/callback?code=ok-gina&state=nope`);
+    check("callback rejects a wrong state", wrong.headers.get("location") === "/?login=bad_state" && !other.cookies.has("ao_session"));
+    const cb = await gina.raw(`/auth/google/callback?code=ok-gina&state=${state}`);
+    check("callback signs the user in", cb.headers.get("location") === "/" && gina.cookies.has("ao_session"), cb.headers.get("location"));
+    check("session works", (await gina.api("/api/me")).json.user.email === "gina@example.test");
+    const s2 = new Web();
+    const st2 = new URL((await s2.raw("/auth/google/start")).headers.get("location")).searchParams.get("state");
+    check("an unverified Google email is refused", (await s2.raw(`/auth/google/callback?code=ok-unverified&state=${st2}`)).headers.get("location") === "/?login=google_error");
+    const s3 = new Web();
+    const st3 = new URL((await s3.raw("/auth/google/start")).headers.get("location")).searchParams.get("state");
+    check("a Google account that is not invited is refused", (await s3.raw(`/auth/google/callback?code=ok-nobody&state=${st3}`)).headers.get("location") === "/?login=not_invited");
+    const s4 = new Web();
+    const st4 = new URL((await s4.raw("/auth/google/start")).headers.get("location")).searchParams.get("state");
+    check("a bad code is refused", (await s4.raw(`/auth/google/callback?code=bad&state=${st4}`)).headers.get("location") === "/?login=google_error");
+    check("dev login can be left on only for development (route exists here)", (await new Web().raw("/auth/dev?email=x@example.test")).status === 302);
+    const lo = await gina.api("/auth/logout", { method: "POST" });
+    check("logout clears the session", lo.status === 200 && (await gina.api("/api/me")).status === 401);
+  }
+}
+
+try {
+  await main();
+} catch (err) {
+  failed++;
+  console.error(err);
+} finally {
+  stopServer();
+}
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

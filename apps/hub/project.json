@@ -1,0 +1,31 @@
+{
+  "name": "hub",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "apps/hub/src",
+  "projectType": "application",
+  "implicitDependencies": ["shared"],
+  "targets": {
+    "serve": {
+      "executor": "nx:run-commands",
+      "continuous": true,
+      "dependsOn": [{ "projects": ["web"], "target": "build" }],
+      "options": { "command": "wrangler dev --port 8787", "cwd": "apps/hub" }
+    },
+    "serve-demo": {
+      "executor": "nx:run-commands",
+      "continuous": true,
+      "dependsOn": [{ "projects": ["web"], "target": "build" }],
+      "options": { "command": "wrangler dev --port 8787 --var PRESENCE_SCALE:0.1", "cwd": "apps/hub" }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": { "command": "tsc --noEmit -p apps/hub/tsconfig.json", "cwd": "{workspaceRoot}" }
+    },
+    "e2e": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": [{ "projects": ["web"], "target": "build" }],
+      "options": { "command": "node scripts/e2e.mjs", "cwd": "{workspaceRoot}" }
+    }
+  }
+}

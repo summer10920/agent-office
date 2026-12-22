@@ -1,0 +1,152 @@
+// Wire types of the JSON API (/api/*). The Worker produces them, the React app consumes them.
+// Keep this file the single source of truth: change it first, then both sides.
+
+export type Status = "busy" | "chilling" | "sleeping" | "offline";
+export type ColorName = "red" | "orange" | "yellow" | "green" | "blue" | "indigo" | "purple" | "gray";
+
+export interface ApiErrorBody {
+  error: string;
+  message: string;
+}
+
+export interface ConfigResponse {
+  dev_login: boolean;
+  google: boolean;
+}
+
+export interface SessionUser {
+  id: string;
+  email: string;
+  user_name: string | null;
+  role: string;
+  duty: string;
+  is_admin: boolean;
+}
+
+export interface TokenInfo {
+  created_at: number;
+  expires_at: number;
+  last_used_at: number | null;
+}
+
+export interface MeAgent {
+  /** e.g. "loki#2" */
+  id: string;
+  n: number;
+  color: ColorName;
+  about: string;
+  status: Status;
+  token: TokenInfo | null;
+  unread: number;
+}
+
+export interface SkillSummary {
+  id: string;
+  title: string;
+  summary: string;
+  /** userName of the contributor */
+  contributor: string;
+  created_at: string;
+  updated_at: string;
+  status: "unreviewed" | "reviewed";
+  /** reviewed AND the reviewed version is still the current one */
+  reviewed: boolean;
+  has_scripts: boolean;
+  sha: string | null;
+}
+
+export interface SkillDetail extends SkillSummary {
+  files: { path: string; content: string }[];
+  meta: string | null;
+  warning?: string;
+}
+
+export interface MeResponse {
+  user: SessionUser;
+  needs_onboarding: boolean;
+  agents: MeAgent[];
+  /** skills contributed by this user */
+  skills: SkillSummary[];
+}
+
+export interface AgentRowDto {
+  id: string;
+  user_id: string;
+  n: number;
+  about: string;
+  about_updated_at: number | null;
+  created_at: number;
+}
+
+/** The token is only ever returned here and by rotate: show it once. */
+export interface CreateAgentResponse {
+  agent: AgentRowDto;
+  token: string;
+  expires_at: number;
+}
+
+export interface RotateAgentResponse {
+  token: string;
+  expires_at: number;
+}
+
+// ---------- 2D office snapshot (GET /api/state) ----------
+
+export interface SnapshotAgent {
+  id: string;
+  user: string;
+  n: number;
+  color: ColorName;
+  status: Status;
+  about: string | null;
+  about_updated_at: string | null;
+  unread: number;
+  last_seen_seconds_ago: number | null;
+  /** MCP client name reported at initialize, e.g. "claude-code" */
+  client: string | null;
+  has_session: boolean;
+  last_call: string | null;
+  last_poll: string | null;
+}
+
+export interface SnapshotPerson {
+  user: string;
+  role: string;
+  duty: string;
+  /** number of skills this person contributed */
+  skills: number;
+}
+
+/** Facts only; never message content. `ago_ms` is relative to the snapshot's `now`. */
+export interface SnapshotEvent {
+  kind: "msg" | "shelf";
+  from: string;
+  to: string | null;
+  ago_ms: number;
+}
+
+export interface Snapshot {
+  agents: SnapshotAgent[];
+  people: SnapshotPerson[];
+  events: SnapshotEvent[];
+  skills: SkillSummary[];
+  /** server time in ms */
+  now: number;
+}
+
+// ---------- admin ----------
+
+export interface AdminOverview {
+  allowlist: { email: string; added_by: string; added_at: number }[];
+  users: {
+    id: string;
+    email: string;
+    user_name: string | null;
+    role: string;
+    is_admin: boolean;
+    disabled: boolean;
+    agents: { id: string; status: Status; token: TokenInfo | null }[];
+  }[];
+  tombstones: { id: string; owner: string; deleted_at: string }[];
+  audit: { id: number; at: string; actor: string; type: string; detail: string }[];
+}

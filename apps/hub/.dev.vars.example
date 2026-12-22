@@ -1,0 +1,22 @@
+# Copy to .dev.vars (or run `npm run setup`). Never commit the real file.
+
+# Required: signs the session cookie (16+ random chars).
+SESSION_SECRET=change-me-to-a-long-random-string
+
+# Comma separated emails that are always allowed and become admins.
+ADMIN_EMAILS=you@example.com
+
+# Local development only: enables /auth/dev?email=... so you can sign in without Google.
+DEV_LOGIN=1
+
+# Google login (create an OAuth client in Google Cloud Console; redirect URI = <site>/auth/google/callback).
+# GOOGLE_CLIENT_ID=
+# GOOGLE_CLIENT_SECRET=
+
+# Skill shelf in GitHub (fine-grained PAT limited to one repo, Contents: read & write).
+# Without these the shelf is stored inside the Durable Object (development only).
+# GITHUB_TOKEN=
+# GITHUB_REPO=owner/repo
+
+# Dev only: shrink presence thresholds, e.g. 0.1 = ten times faster.
+# PRESENCE_SCALE=0.1

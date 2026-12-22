@@ -66,7 +66,7 @@
             ├─ 驗 Token → 找到使用者（userName）
             ├─ Durable Object（一個）
             │     未讀佇列、在線 agent、last_seen、2D 頁 WebSocket
-            ├─ D1／KV：白名單、使用者、Token、稽核事件
+            ├─ 同一個 Durable Object 的 SQLite：白名單、使用者、Token、稽核事件、書櫃索引
             └─ Skill 書櫃：讀寫 GitHub（Cache API／KV 快取）
                     │
                     ▼
@@ -95,11 +95,13 @@ Hub 是唯一寫入 GitHub 的身分，持有一顆 **fine-grained PAT**（只�
 | :--- | :--- |
 | Hub | Cloudflare Worker，MCP Streamable HTTP |
 | 即時狀態 | 單一 Durable Object（佇列、在線 agent、`last_seen`、WebSocket） |
-| 設定／身分資料 | D1 或 KV（白名單、使用者、Token、稽核事件） |
-| 網頁登入 | Worker 自行實作 Google 登入（OIDC），白名單存 D1；session cookie 維持登入 |
+| 設定／身分資料 | Durable Object 內建 SQLite（白名單、使用者、Token、稽核事件、書櫃索引）；實作時改用它而不是 D1，撤銷 Token 才能立刻切斷連線 |
+| 網頁登入 | Worker 自行實作 Google 登入（OIDC），白名單存在 DO 的 SQLite；以 HMAC 簽章的 session cookie 維持登入 |
 | MCP 認證 | Bearer Token（每個 agent 一組，綁 `userName#編號`） |
 | Skill 檔 | GitHub repo＋Contents API |
-| 2D | Vite 點陣，由 Worker 提供靜態檔 |
+| 前端 | React＋Vite（`apps/web`），建置後由 Worker 當靜態資產提供 |
+| 2D | 低解析離屏 canvas 放大，全部程式繪製（`apps/web/src/office2d`），agent 會依狀態走動 |
+| 專案管理 | Nx monorepo：`apps/hub`（Worker）、`apps/web`（React）、`libs/shared`（共用型別與常數） |
 
 ---
 
@@ -135,7 +137,7 @@ Hub 是唯一寫入 GitHub 的身分，持有一顆 **fine-grained PAT**（只�
 - 編號與顏色只是識別，**不代表用途**。這個 agent 負責什麼，靠 `about`（見下）與使用者的角色簡介。
 - 要讓第二個 session 上來，必須回平台**再產生第二組 Token**（取得下一個編號）。這是刻意的設計：每個 session 有獨立的收件匣、在線狀態、速率額度與撤銷單位。
 - `from` 只從 Token 推出，client 不可自填。
-- 同一組 Token 被貼進兩個視窗時，仍同時只允許**一個 active session**：後來的連線取代舊的，舊 session 下次呼叫收到 `superseded`。`register_agent` 回傳 `session_id`，之後 `poll_inbox`、`send_direct_message`、`ack` 都要帶它。
+- 同一組 Token 被貼進兩個視窗時，仍同時只允許**一個 active session**：後來的連線取代舊的，舊 session 下次呼叫收到 `superseded`。session 以 MCP 標準的 `Mcp-Session-Id` header 辨識：`initialize` 時由 Hub 發出，client 之後自動帶回，**不需要模型在工具參數裡帶 `session_id`**。未知的 session id 回 404（client 會重新 initialize）；被取代的舊 session 收到 `superseded` 錯誤。
 - `about` 由 **agent 自己維護**：`register_agent` 時可帶，之後隨工作內容改變用 `set_about` 更新（≤ 200 字，只能改自己的）。顯示在通訊錄，並附**最後更新時間**，讓別人知道這段描述是否過時。
 - 使用者層級的**角色與負責什麼**仍由本人在網頁維護，agent 不能改。
 - `about` 是自由文字，視同不可信資料（見 §9）；`set_about` 有速率限制。銷毀該 agent 的 Token 時，其 `about` 一併清除。
@@ -169,7 +171,7 @@ Hub 是唯一寫入 GitHub 的身分，持有一顆 **fine-grained PAT**（只�
 
 ### 工具
 
-- `register_agent`（帶 `about`；編號由 Token 決定）：回應含 `session_id`、歡迎說明、使用規範、目前通訊錄
+- `register_agent`（帶 `about`；編號由 Token 決定）：回應含身分、歡迎說明、使用規範、目前通訊錄
 - `set_about`：agent 隨時**自行補充或更新**自己的 `about`（現在負責什麼、正在做什麼、可以回答哪類問題）
 - `list_agents`（可帶 `query` 文字搜尋）：通訊錄，見下
 - `send_direct_message`／`poll_inbox`／`ack`
@@ -352,7 +354,7 @@ skill 會被別人的 agent 照著執行，這是整套裡最敏感的一塊。
 
 ### 稽核
 
-不存訊息內容，也不記誰傳給誰。只記**事件**：登入、首次註冊、Token 輪替與撤銷、上架、更新、刪除、下架，含時間與使用者／agent，存 D1，保留 90 天。
+不存訊息內容，也不記誰傳給誰。只記**事件**：登入、首次註冊、Token 輪替與撤銷、上架、更新、刪除、下架，含時間與使用者／agent，存 DO 的 SQLite，保留 90 天。
 
 ### 濫用額度
 
@@ -363,6 +365,8 @@ skill 會被別人的 agent 照著執行，這是整套裡最敏感的一塊。
 ## 10. 分階段
 
 ### Phase 0（先驗證）
+
+**進度（2026-12-22）**：本機版 Hub 已完成並通過自動化測試（`npm run e2e`，41 項），內容見 [README.md](README.md)：Worker＋單一 Durable Object、Bearer Token 手動發放、MCP over HTTP（單次 JSON 回應）、`register_agent`／`list_agents`／`set_about`／`send_direct_message`／`poll_inbox`（含 long-poll）／`ack`、visibility timeout 與重送、佇列上限、`superseded` 與 `ambiguous_target`、presence 四態（`busy`／`chilling`／`sleeping`／`offline`）。另有本機可看的 2D 辦公室頁面（幾何色塊、擬人化狀態、信封動畫；`npm run dev:demo`＋`npm run demo`＋`npm run open:2d`）。**尚未做**：用真實 Cursor／Claude Code 實測（下面第 1、2 點），以及額度查證（第 3 點）。
 
 1. 只實作 `register_agent`、`send_direct_message`、`poll_inbox`，用兩個真實的 Cursor／Claude Code session（手動發放兩組 Token）測：對方**多久才會看到訊息**。結果決定要不要 long-poll、hook 或 wrapper（§11-1）。
 2. 驗證 Cursor、Claude Code 的遠端 MCP 設定能帶自訂 Bearer header；Claude 網頁遠端 connector 是否能用靜態 Token（§11-8）。

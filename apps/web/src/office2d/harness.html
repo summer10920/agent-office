@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>office2d harness</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0e14; color: #c9d1d9; font: 12px ui-monospace, Menlo, monospace; }
+      #wrap { display: flex; flex-direction: column; height: 100%; }
+      #bar { padding: 6px 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: #151a24; }
+      button, select, input { font: inherit; background: #222a38; color: #dfe6f0; border: 1px solid #3a4558; border-radius: 4px; padding: 3px 7px; cursor: pointer; }
+      #stage { flex: 1; min-height: 0; position: relative; }
+      canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+      #info { margin-left: auto; opacity: .8; }
+    </style>
+  </head>
+  <body>
+    <div id="wrap">
+      <div id="bar"></div>
+      <div id="stage"><canvas id="c"></canvas></div>
+    </div>
+    <script type="module" src="./harness.ts"></script>
+  </body>
+</html>

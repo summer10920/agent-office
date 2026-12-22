@@ -1,0 +1,44 @@
+# TODO（進度檔，給中斷後接手的 session）
+
+目標：把 plan.md 的 Phase 1＋Phase 2 與參考圖風格的 2D 辦公室一次做完（本機可跑、可測）。
+**不要 commit**（需先問使用者）。每完成一個階段就在這裡勾選並跑 `npm run typecheck`、`npm run e2e`。
+
+## 架構決定（與 plan.md 的差異）
+
+- 不用 D1：身分資料放在 `Office` Durable Object 的 **SQLite 儲存**（`ctx.storage.sql`），同一個 DO 同時管
+  使用者、agent、Token、白名單、稽核、書櫃索引，以及記憶體內的在線狀態與收件匣。優點：不需要先建 D1、
+  撤銷 Token 時可立即切斷連線。plan.md 已更新。
+- 登入：Worker 自行實作 Google OIDC（`/auth/google/*`），session 用 HMAC 簽章 cookie。
+  本機用 `DEV_LOGIN=1` 的開發登入（`/auth/dev`），e2e 另用假的 Google token endpoint 測 callback。
+- 書櫃儲存：有 `GITHUB_TOKEN`＋`GITHUB_REPO` 時走 GitHub Contents API；否則存在 DO SQLite（開發用）。
+  e2e 用假的 GitHub API 伺服器驗證寫入／讀取／刪除。
+- 專案改成 Nx monorepo（apps/hub、apps/web、libs/shared），前端用 React＋Vite，建置後放進 Worker 的 assets。
+- 2D：低解析離屏 canvas 放大（nearest-neighbor），全部程式繪製，不使用外部素材。
+
+## 階段
+
+- [x] 0. Phase 0 後端（MCP、收件匣、在線狀態、基本 2D）
+- [x] 1. 資料層（已通過 e2e）：`apps/hub/src/registry.ts`（SQLite schema、使用者／agent／Token／白名單／稽核）
+- [x] 2. 登入（已通過 e2e）：`apps/hub/src/auth.ts`（Google OIDC、session cookie、dev 登入、CSRF）
+- [x] 3. REST API（已通過 e2e）：`apps/hub/src/api.ts`（me、onboard、agents、admin、skills、state）
+- [x] 4. MCP 改用（已通過 e2e） DB 身分；Token 銷毀／輪替立即斷線；速率限制
+- [x] 5. 書櫃（已通過 e2e）：`apps/hub/src/skills.ts`、`apps/hub/src/github.ts`、MCP 工具（publish／list／fetch／delete）
+- [x] 6. 管理功能（已通過 e2e）與稽核事件（白名單、停用、下架、標記已審）
+- [x] 7. 網頁：`apps/web`（React：登入、首次取名、我的 agent、書櫃、管理）
+- [x] 8. 2D 辦公室重做（參考圖風格：窗景、座位區、茶水間、沙發、書櫃、電梯、側欄詳情）
+- [x] 9. e2e 擴充（登入、Token 生命週期、書櫃、假 Google／GitHub）與 demo 腳本
+- [x] 10. 文件：README、plan.md；最後跑完整驗證並回報
+
+
+## 狀態（2026-12-22 晚）
+
+全部階段完成：`npm run typecheck` 通過、`npm run e2e` 124 項通過，並用 `dev:demo`＋`demo` 在瀏覽器實際看過會走動的 2D 辦公室。
+未 commit，等使用者同意。
+
+## 還沒做 / 未驗證
+
+- 真實 Cursor／Claude Code 連線與閒置 session 的 poll 實測（Phase 0 核心問題）。
+- 真實 Google 登入（需要使用者在 Google Cloud 建 OAuth client）與真實 GitHub 書櫃（需要 PAT）。
+- 網頁面板的多數點擊路徑只由 sub agent 抽樣看過（輪替／銷毀確認框、管理頁各按鈕、非站長視角、窄螢幕）。
+- 2D：真實 60fps 動態與 dpr=2 螢幕未看過；名牌擠在一起會重疊。
+- 部署到 Cloudflare、網域綁定、額度查證。
