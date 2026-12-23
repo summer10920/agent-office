@@ -224,7 +224,7 @@ export function SkillsView() {
         ))}
         {Array.from({ length: empties }, (_, i) => <div key={`e${i}`} className="slot empty" aria-hidden="true" />)}
       </div></div>
-      {skills && skills.length === 0 && <p className="inv-note">沒有符合的 skill。</p>}
+      {skills && list.length === 0 && <p className="inv-note">沒有符合的 skill。</p>}
 
       {tip && (
         <div className="tooltip" role="tooltip" style={{ left: tip.x, top: tip.y }}>

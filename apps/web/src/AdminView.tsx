@@ -62,7 +62,7 @@ export function AdminView() {
           {data.allowlist.map((a) => (
             <li key={a.email} className="row between">
               <span>{a.email} <span className="muted small">由 {a.added_by} 於 {fmtTime(a.added_at)} 加入</span></span>
-              <button className="danger" onClick={() => ask({ title: `移除 ${a.email}？`, message: "移除後這個 email 無法再登入（已建立的帳號不會被刪除，需另外停用）。", label: "移除", run: () => act(() => api(`/api/admin/allowlist?email=${enc(a.email)}`, { method: "DELETE" })) })}>移除</button>
+              <button className="danger" onClick={() => ask({ title: `移除 ${a.email}？`, message: "移除後這個 email 無法再登入；已建立的帳號會立刻停用，所有 agent 的 Token 會被撤銷、連線立即切斷（管理員帳號不受影響）。重新加入白名單會恢復帳號，但要重新產生 Token。", label: "移除", run: () => act(() => api(`/api/admin/allowlist?email=${enc(a.email)}`, { method: "DELETE" })) })}>移除</button>
             </li>
           ))}
           {data.allowlist.length === 0 && <li className="muted">白名單是空的。</li>}

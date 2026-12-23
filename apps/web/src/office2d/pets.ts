@@ -9,10 +9,10 @@ export interface PetWorld {
   /** positions of visible (non-gone) agents */
   agents(): { id: string; x: number; y: number }[];
   /** free lounge spots (no standing spots) */
-  freeSpots(): { idx: number; x: number; y: number; node: string }[];
+  freeSpots(): { idx: number; x: number; y: number; node: string; via: Vec[] }[];
   spotTaken(idx: number): boolean;
-  /** desk tops that nobody sits at */
-  freeDesks(): { x: number; y: number; node: string }[];
+  /** desk tops that nobody sits at; `via` leads from the node up to the spot and is used backwards to leave */
+  freeDesks(): { x: number; y: number; node: string; via: Vec[] }[];
   rand(): number;
 }
 
@@ -35,10 +35,17 @@ export class Cat {
 
   constructor(private w: PetWorld) {}
 
-  private goNode(node: string, extra?: Vec): void {
-    const p = route(LAYOUT.graph, { x: this.x, y: this.y }, node);
-    if (extra) p.push(extra);
-    this.path = p;
+  /** Way back down from a desk top or the armchair; empty on the floor. */
+  private exit: Vec[] = [];
+  private via: Vec[] = [];
+
+  private routeTo(node: string): Vec[] {
+    const from = this.exit.at(-1) ?? { x: this.x, y: this.y };
+    return [...this.exit, ...route(LAYOUT.graph, from, node)];
+  }
+
+  private goNode(node: string, extra: Vec[] = []): void {
+    this.path = [...this.routeTo(node), ...extra];
     this.mode = "walk";
   }
 
@@ -54,9 +61,9 @@ export class Cat {
       return;
     }
     if (r < 0.55) {
-      const spots: { pos: Vec; node: string; spot?: number }[] = [];
-      for (const s of this.w.freeSpots()) spots.push({ pos: { x: s.x, y: s.y + 1 }, node: s.node, spot: s.idx });
-      for (const d of this.w.freeDesks()) spots.push({ pos: { x: d.x, y: d.y }, node: d.node });
+      const spots: { pos: Vec; node: string; spot?: number; via: Vec[] }[] = [];
+      for (const s of this.w.freeSpots()) spots.push({ pos: { x: s.x, y: s.y + 1 }, node: s.node, spot: s.idx, via: s.via });
+      for (const d of this.w.freeDesks()) spots.push({ pos: { x: d.x, y: d.y }, node: d.node, via: d.via });
       if (!spots.length) {
         this.timer = 2;
         this.mode = "idle";
@@ -64,7 +71,8 @@ export class Cat {
       }
       const sp = spots[Math.floor(this.w.rand() * spots.length)]!;
       const node = LAYOUT.graph.nodes.has(sp.node) ? sp.node : nearestNode(LAYOUT.graph, sp.pos, false);
-      this.goNode(node, sp.pos);
+      this.via = sp.via;
+      this.goNode(node, [...this.via, sp.pos]);
       this.napAt = sp.pos;
       this.napSpot = sp.spot ?? -1;
       return;
@@ -109,8 +117,7 @@ export class Cat {
         if (this.replan <= 0) {
           this.replan = 0.8;
           const n = nearestNode(LAYOUT.graph, { x: a.x, y: a.y }, false);
-          const p = route(LAYOUT.graph, { x: this.x, y: this.y }, n);
-          this.path = Math.hypot(a.x - this.x, a.y - this.y) < 14 ? [] : p;
+          this.path = Math.hypot(a.x - this.x, a.y - this.y) < 14 && !this.exit.length ? [] : this.routeTo(n);
         }
       }
     }
@@ -118,6 +125,7 @@ export class Cat {
     else if (this.mode === "walk") {
       if (this.napAt) {
         this.mode = "nap";
+        this.exit = [...this.via].reverse();
         this.timer = 12 + this.w.rand() * 18;
         this.napPose = this.w.rand() < 0.5 ? "curl" : "loaf";
         this.dir = this.w.rand() < 0.5 ? 1 : -1;
@@ -141,6 +149,7 @@ export class Cat {
         this.y = p.y;
         b -= d;
         this.path.shift();
+        if (p === this.exit[0]) this.exit.shift();
       } else {
         this.x += (dx / d) * b;
         this.y += (dy / d) * b;

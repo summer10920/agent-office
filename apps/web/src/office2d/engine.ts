@@ -20,7 +20,8 @@ import {
   renderStatic,
   type DeskView,
 } from "./art";
-import { BOARD, H, LAYOUT, PUNCH_CLOCK, RACK, SHELF, SOFA_A, W, type Desk } from "./layout";
+import { placeLabels } from "./labels";
+import { BOARD, H, LAYOUT, PUNCH_CLOCK, RACK, SHELF, SOFA_A, W, nodePos, type Desk, type Vec } from "./layout";
 import { drawBook, drawBubble, drawChar, drawChip, drawEnvelope, drawNote, drawUnread, drawZs } from "./sprite";
 import { hash as hashStr } from "./sprite";
 import { Cat, Vacuum, type PetWorld } from "./pets";
@@ -69,6 +70,8 @@ interface View {
 }
 
 const BG = "#0b0e14";
+/** floor in front of the lounge armchair */
+const CHAIR_FRONT = "206,192";
 
 export class Office2D {
   /** Fake the local hour (0-24) for testing the day/night sky. null = real clock. */
@@ -104,6 +107,7 @@ export class Office2D {
   private hoverHot: HotspotId | null = null;
   private facts: { text: string; at: number }[] = [];
   private printAt = 8;
+  private labelSlots = new Map<string, number>();
   private cat: Cat;
   private vac = new Vacuum();
 
@@ -161,21 +165,29 @@ export class Office2D {
       freeSpots: () => {
         const used = new Set<number>();
         for (const v of this.sleepOf.values()) used.add(v.idx);
-        return LAYOUT.sleepSpots.filter((sp) => sp.kind !== "stand" && !used.has(sp.idx)).map((sp) => ({ idx: sp.idx, x: sp.pos.x, y: sp.pos.y, node: sp.node }));
+        return LAYOUT.sleepSpots.filter((sp) => sp.kind !== "stand" && !used.has(sp.idx)).map((sp) => {
+          const spot = { idx: sp.idx, x: sp.pos.x, y: sp.pos.y, node: sp.node, via: [] as Vec[] };
+          // the armchair's back faces the aisle, so jump on from the front
+          return sp.kind === "chair" ? { ...spot, node: CHAIR_FRONT, via: [nodePos(CHAIR_FRONT)] } : spot;
+        });
       },
       spotTaken: (idx) => {
         for (const v of this.sleepOf.values()) if (v.idx === idx) return true;
         return false;
       },
       freeDesks: () => {
-        const out: { x: number; y: number; node: string }[] = [];
+        const out: ReturnType<PetWorld["freeDesks"]> = [];
         for (const d of LAYOUT.desks) {
           let taken = false;
           for (const [id, i] of this.deskOf) {
             const ag = this.agents.get(id);
             if (i === d.idx && ag && ag.status !== "offline") taken = true;
           }
-          if (!taken) out.push({ x: d.cx + d.w / 2 - 5, y: d.ry + 5, node: d.accessNode });
+          if (taken) continue;
+          // climb up between two chairs, not over a chair back
+          const gap = d.cx + d.w / 2;
+          const y = d.ry + 5;
+          out.push({ x: gap - 5, y, node: d.accessNode, via: [{ x: gap, y: nodePos(d.accessNode).y }, { x: gap, y }] });
         }
         return out;
       },
@@ -190,7 +202,7 @@ export class Office2D {
 
   // ------------------------------------------------------------ public API
 
-  /** Feed the newest /api/state snapshot (the app polls every ~2s). */
+  /** Feed the newest office snapshot. */
   update(snapshot: Snapshot): void {
     try {
       this.applySnapshot(snapshot);
@@ -774,14 +786,11 @@ export class Office2D {
       ctx.fillStyle = "#5ee08a";
       ctx.fillText(Math.floor(t * 1) % 2 ? tx : tx.replace(":", " "), ox + (P.x + 5.5) * s, oy + (P.y + 7.6) * s);
     }
-    // name tags: greedy vertical stacking, selected/hovered placed first and drawn last
+    // name tags: selected/hovered placed first and drawn last
     ctx.font = `bold ${fs}px ${mono}`;
     const h = fs * 1.4;
     const pad = fs * 0.8;
-    interface Placed { l: Label; cx: number; cy: number; w: number; ax: number; ay: number; moved: boolean }
     const prio = (l: Label): number => (l.id === this.selected ? 2 : l.id === this.hover ? 1 : 0);
-    const sorted = labels.slice().sort((a, b) => prio(b) - prio(a) || b.top - a.top);
-    const placed: Placed[] = [];
     // crowd control: in a dense cluster (> 6 agents within a 40x40 logical area) only hovered/selected agents keep their id tag
     const crowded = (l: Label): boolean => {
       if (prio(l) > 0) return false;
@@ -789,23 +798,12 @@ export class Office2D {
       for (const o2 of labels) if (Math.abs(o2.x - l.x) <= 20 && Math.abs(o2.top - l.top) <= 20) n++;
       return n > 6;
     };
-    for (const l of sorted) {
-      if (crowded(l)) continue;
-      const w = ctx.measureText(l.id).width + pad;
-      let cx = ox + l.x * s;
-      cx = Math.max(w / 2 + 1, Math.min(cw - w / 2 - 1, cx));
-      const ay = oy + l.top * s;
-      let cy = ay - h * 0.6;
-      let moved = false;
-      for (let k = 0; k < 8; k++) {
-        const hit = placed.find((p) => Math.abs(p.cx - cx) < (p.w + w) / 2 + 2 && Math.abs(p.cy - cy) < h + 1);
-        if (!hit) break;
-        cy = hit.cy - h - 4;
-        moved = true;
-      }
-      cy = Math.max(h / 2 + 1, cy);
-      placed.push({ l, cx, cy, w, ax: ox + l.x * s, ay, moved });
-    }
+    const placed = placeLabels(
+      labels.filter((l) => !crowded(l)).map((l) => ({ l, id: l.id, w: ctx.measureText(l.id).width + pad, ax: ox + l.x * s, ay: oy + l.top * s, prio: prio(l) })),
+      h,
+      cw,
+      this.labelSlots,
+    );
     for (const p of placed) {
       if (!p.moved) continue;
       ctx.strokeStyle = "rgba(230,236,255,0.6)";

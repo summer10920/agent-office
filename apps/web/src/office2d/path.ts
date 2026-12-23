@@ -57,9 +57,9 @@ export function route(g: Graph, from: Vec, to: string): Vec[] {
       }
     }
   }
-  // candidate start nodes: endpoints of the closest edge + nearest node
+  // candidate start nodes: the endpoints of the edge we stand on. The nearest node is only for positions off the
+  // graph: from the middle of an aisle it can be a seat, and walking straight there cuts through the furniture.
   const cands = new Set<string>();
-  cands.add(nearestNode(g, from));
   let be = Infinity;
   let ea = "";
   let eb = "";
@@ -79,7 +79,7 @@ export function route(g: Graph, from: Vec, to: string): Vec[] {
   if (be < 4 && ea) {
     cands.add(ea);
     cands.add(eb);
-  }
+  } else cands.add(nearestNode(g, from));
   let start = "";
   let sc = Infinity;
   for (const c of cands) {
