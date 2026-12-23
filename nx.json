@@ -3,12 +3,35 @@
   "neverConnectToCloud": true,
   "useDaemonProcess": false,
   "namedInputs": {
-    "default": ["{projectRoot}/**/*", "sharedGlobals"],
-    "sharedGlobals": ["{workspaceRoot}/tsconfig.base.json"],
-    "production": ["default"]
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals"
+    ],
+    "sharedGlobals": [
+      "{workspaceRoot}/tsconfig.base.json"
+    ],
+    "production": [
+      "default"
+    ]
   },
   "targetDefaults": {
-    "build": { "cache": true, "inputs": ["production", "^production"], "outputs": ["{workspaceRoot}/dist/{projectRoot}"] },
-    "typecheck": { "cache": true, "inputs": ["default", "^default"] }
-  }
+    "build": {
+      "cache": true,
+      "inputs": [
+        "production",
+        "^production"
+      ],
+      "outputs": [
+        "{workspaceRoot}/dist/{projectRoot}"
+      ]
+    },
+    "typecheck": {
+      "cache": true,
+      "inputs": [
+        "default",
+        "^default"
+      ]
+    }
+  },
+  "analytics": false
 }
