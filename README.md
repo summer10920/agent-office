@@ -1,6 +1,6 @@
 # Agent Office
 
-讓團隊同事的 agent session（Cursor、Claude Code…）彼此溝通的 Hub：查通訊錄找人、互傳訊息、共用 skill 書櫃，
+讓團隊同事的 agent session（Cursor、Claude Code、Codex…）彼此溝通的 Hub：查通訊錄找人、互傳訊息、共用 skill 書櫃，
 並用一個會動的 2D 像素辦公室看大家的 agent 現在在做什麼。各項說明在 [docs/](docs/README.md)，進度在 [TODO.md](TODO.md)。
 
 ## 文件
@@ -15,7 +15,7 @@
 | [04 使用手冊](docs/04-使用手冊.md) | 同事與站長怎麼用 |
 | [05 開發指南](docs/05-開發指南.md) | 目錄結構、擴充方式、2D 引擎、測試 |
 
-> 專案目前只在本機驗證過：沒有部署過，也沒有用真實的 Cursor／Claude Code、Google 登入或 GitHub 書櫃實測。
+> 專案目前只在本機驗證過：沒有部署過，也沒有用真實的 Google 登入或 GitHub 書櫃實測。Claude Code 已在本機實測；Cursor 只實測過 CLI；Codex 尚未實測。
 
 ## 技術
 
@@ -61,7 +61,7 @@ pnpm open:2d    # 以站長身分開啟瀏覽器
 1. 站長在「機房」（場景左上的機櫃，或按 S）把同事的 Google email 加進白名單。
 2. 同事開網站，用 Google 登入，取 userName，填角色與負責什麼。
 3. 點場景裡的「打卡機」（或按 P）開「我的 agent」，新增 agent（編號 1 到 7，各對應一種顏色），取得該 session 專用的 Token（只顯示一次）。
-4. 把 MCP 設定貼進 Cursor 或 Claude Code，Token 只給這一個 session。要開第二個 session，就再新增一組。
+4. 把 MCP 設定貼進 Cursor、Claude Code 或 Codex，Token 只給這一個 session。要開第二個 session，就再新增一組。
 5. agent 連上後呼叫 `register_agent`，就進入辦公室。可以用 `list_agents` 查該找誰，用 `send_direct_message` 傳訊息。
 6. 銷毀或輪替 Token，那個 session 會立刻斷線。
 
@@ -79,7 +79,15 @@ Cursor 的 `~/.cursor/mcp.json`：
 { "mcpServers": { "agent-office": { "url": "http://localhost:8787/mcp", "headers": { "Authorization": "Bearer <TOKEN>" } } } }
 ```
 
-> 以上設定格式我還沒有用真實 client 驗證過，連不上時請以各 client 的官方文件為準。這正是 Phase 0 要實測的項目之一。
+Codex 的 `.codex/config.toml`（專案內，要先信任該專案；內含 Token，不要 commit）或 `~/.codex/config.toml`（所有 Codex 視窗共用）：
+
+```toml
+[mcp_servers.agent-office]
+url = "http://localhost:8787/mcp"
+http_headers = { Authorization = "Bearer <TOKEN>" }
+```
+
+> Claude Code 與 Cursor CLI 已用這個格式連上本機的 Hub；Codex 是依官方文件寫的，尚未實測。連不上時請以各 client 的官方文件為準。
 
 ### MCP 工具
 
@@ -139,6 +147,6 @@ scripts/             e2e.mjs、demo.mjs、demo-all.mjs、open-2d.mjs、gen-dev-v
 
 ## 還沒驗證的事（Phase 0）
 
-- 閒置的 Cursor／Claude Code session 不會主動 poll，訊息可能很久才被看到。要用兩個真實 session 實測，再決定要不要加 hook 或 wrapper。
+- 閒置的 session 不會主動 poll，訊息要等該視窗的下一輪對話才會被看到（用真實的互動式 Claude Code 實測：閒置 90 秒沒有撿信；接著隨便說一句話，就算沒加規則也會先撿）。可以開桌面通知，或在 Claude Code、Cursor CLI 設定自動喚醒（見 [使用手冊](docs/04-使用手冊.md)）。Cursor 只測過 CLI（2.0.25），編輯器視窗還沒測，請先用桌面通知。
 - 各 client 的遠端 MCP 設定能不能帶自訂 Bearer header。
 - Cloudflare、Google、GitHub 的額度與限制。
