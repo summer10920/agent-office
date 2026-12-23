@@ -41,12 +41,20 @@ export class GitHubStore implements SkillStore {
         ...(body ? { "content-type": "application/json" } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(15_000),
+    }).catch((e: unknown) => {
+      throw new Error(`github_unreachable: ${e instanceof Error ? e.message : String(e)}`);
     });
   }
 
   private async fail(res: Response, what: string): Promise<never> {
     const text = (await res.text()).slice(0, 200);
-    if (res.status === 403 || res.status === 429) throw new Error(`github_rate_limited: ${what} (${res.status}) ${text}`);
+    // GitHub answers 403 both for rate limits and for a token without the needed permission.
+    const limited = res.status === 429 || res.headers.get("x-ratelimit-remaining") === "0" || res.headers.has("retry-after") || /rate limit/i.test(text);
+    if (limited) throw new Error(`github_rate_limited: ${what} (${res.status}) ${text}`);
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(`github_token_rejected: ${what} (${res.status}); an admin should check that GITHUB_TOKEN has not expired and may write Contents of ${this.cfg.repo}. ${text}`);
+    }
     throw new Error(`github_error: ${what} (${res.status}) ${text}`);
   }
 

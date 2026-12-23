@@ -172,6 +172,15 @@ export class SkillService {
     private audit: (actor: string, type: string, detail: Record<string, unknown>) => void,
   ) {}
 
+  private writing: Promise<unknown> = Promise.resolve();
+
+  /** One write at a time: ownership is checked before slow storage calls, and GitHub rejects parallel writes to a repo. */
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.writing.then(fn, fn);
+    this.writing = run.catch(() => {});
+    return run;
+  }
+
   private all<T>(q: string, ...b: unknown[]): T[] {
     return this.sql.exec(q, ...b).toArray() as unknown as T[];
   }
@@ -220,6 +229,10 @@ export class SkillService {
 
   async publish(userName: string, agentId: string, skillId: unknown, filesIn: unknown, sessionId?: string) {
     const v = validateSkill(skillId, filesIn);
+    return this.exclusive(() => this.publishValid(userName, agentId, v, sessionId));
+  }
+
+  private async publishValid(userName: string, agentId: string, v: ReturnType<typeof validateSkill>, sessionId?: string) {
     const existing = this.row(v.skillId);
     if (existing && existing.owner_user !== userName) {
       throw new SkillError(
@@ -255,12 +268,14 @@ export class SkillService {
     return { skill_id: v.skillId, sha, created, status: "unreviewed" as const, has_scripts: v.hasScripts };
   }
 
+  /** Without a sha this is the version the hub published last, even if the repo was changed some other way since. */
   async fetch(skillId: string, sha?: string) {
     const r = this.row(skillId);
     if (!r || r.deleted_at) throw new SkillError("not_found", `no skill "${skillId}"`);
-    const got = await this.store.get(skillId, sha);
+    const got = await this.store.get(skillId, sha ?? r.current_sha ?? undefined);
     if (!got) throw new SkillError("version_not_available", sha ? `version ${sha} is not available` : "files not found");
     const summary = this.summary(r);
+    summary.reviewed = r.reviewed_sha !== null && got.sha === r.reviewed_sha; // the review covers one version only
     return {
       ...summary,
       sha: got.sha,
@@ -272,7 +287,11 @@ export class SkillService {
     };
   }
 
-  async remove(actor: { user: string; admin: boolean }, skillId: string, agentId?: string) {
+  remove(actor: { user: string; admin: boolean }, skillId: string, agentId?: string) {
+    return this.exclusive(() => this.removeNow(actor, skillId, agentId));
+  }
+
+  private async removeNow(actor: { user: string; admin: boolean }, skillId: string, agentId?: string) {
     const r = this.row(skillId);
     if (!r || r.deleted_at) throw new SkillError("not_found", `no skill "${skillId}"`);
     const byOwner = r.owner_user === actor.user;

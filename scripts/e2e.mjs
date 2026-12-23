@@ -59,7 +59,7 @@ function fakeGithub() {
   const commits = []; // { sha, files: Map<path, content>, touched: Set<path> }
   let head = new Map();
   const blobSha = (c) => createHash("sha1").update(c).digest("hex");
-  const state = { requests: [], auth: new Set() };
+  const state = { requests: [], auth: new Set(), writing: 0, conflicts: 0, fail: null };
   const newCommit = (touched) => {
     const sha = createHash("sha1").update(`${commits.length}:${Math.random()}`).digest("hex");
     commits.push({ sha, files: new Map(head), touched: new Set(touched) });
@@ -86,6 +86,7 @@ function fakeGithub() {
       const send = (status, obj) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
       const m = /^\/repos\/team\/skills\/(contents\/(.+)|commits)$/.exec(url.pathname);
       state.requests.push(`${req.method} ${url.pathname}`);
+      if (state.fail) { res.writeHead(state.fail.status, state.fail.headers); return res.end(JSON.stringify({ message: state.fail.message })); }
       if (!m) return send(404, { message: "not found" });
       if (m[1] === "commits") {
         const path = url.searchParams.get("path") ?? "";
@@ -105,6 +106,12 @@ function fakeGithub() {
         return entries.length ? send(200, entries) : send(404, { message: "not found" });
       }
       const body = JSON.parse(raw || "{}");
+      // Like the real one, it refuses a write while another is still running.
+      if (state.writing > 0) { state.conflicts++; return send(409, { message: "conflict" }); }
+      state.writing++;
+      setTimeout(() => { state.writing--; write(send, path, body); }, 10);
+    });
+    const write = (send, path, body) => {
       if (req.method === "PUT") {
         const existing = head.get(path);
         if (existing !== undefined && body.sha !== blobSha(existing)) return send(409, { message: "sha mismatch" });
@@ -121,9 +128,9 @@ function fakeGithub() {
         return send(200, { commit: { sha: newCommit([path]) } });
       }
       send(405, {});
-    });
+    };
   });
-  return new Promise((r) => server.listen(GITHUB_PORT, "127.0.0.1", () => r({ server, state, files: () => head })));
+  return new Promise((r) => server.listen(GITHUB_PORT, "127.0.0.1", () => r({ server, state, files: () => head, tamper: (path, content) => { head = new Map(head); head.set(path, content); } })));
 }
 
 // ---------- web client with a cookie jar ----------
@@ -555,6 +562,10 @@ async function scenarios(github) {
     const review = await admin.api(`/api/admin/skills/orders-client/review`, { method: "POST" });
     check("admin can mark a skill reviewed", review.json.reviewed === true);
     check("non-admin cannot mark reviewed", (await mei.api(`/api/admin/skills/orders-client/review`, { method: "POST" })).status === 403);
+    check("the reviewed version is served without a warning", (await m.call("search_and_fetch_skill", { skill_id: "orders-client" })).data.warning === undefined);
+    github.tamper("skills-pool/orders-client/SKILL.md", "# changed behind the hub's back");
+    const direct = await m.call("search_and_fetch_skill", { skill_id: "orders-client" });
+    check("a direct change in the repo is not served as the published skill", direct.data.sha === sha1 && !JSON.stringify(direct.data.files).includes("behind the hub"), direct.data.files);
     const upd = await a.call("publish_skill", { skill_id: "orders-client", files: [{ path: "SKILL.md", content: SKILL_MD("orders-client", "v2\n") }] });
     check("an update resets the review mark and drops removed files", upd.data.created === false && upd.data.status === "unreviewed" && !github.files().has("skills-pool/orders-client/examples/get-orders.ts"), upd.data);
     const sha2 = upd.data.sha;
@@ -563,6 +574,9 @@ async function scenarios(github) {
     check("reviewed flag is false after the update", stillRow.reviewed === false && stillRow.status === "unreviewed");
     const pinned = await m.call("search_and_fetch_skill", { skill_id: "orders-client", sha: sha1 });
     check("fetching an older sha returns the old version", pinned.data.files.length === 2 && !pinned.data.files[0].content.includes("v2"), pinned.data.files?.map((f) => f.path));
+    await admin.api(`/api/admin/skills/orders-client/review`, { method: "POST" });
+    const unseen = await m.call("search_and_fetch_skill", { skill_id: "orders-client", sha: sha1 });
+    check("a review covers one version, not an older one", unseen.data.reviewed === false && !!unseen.data.warning, unseen.data.warning);
 
     const del = await b2delete();
     async function b2delete() {
@@ -580,6 +594,17 @@ async function scenarios(github) {
     check("admin can take down someone else's skill", take.status === 200 && take.json.id_reserved_for === "mei", take.json);
     const web = await loki.api("/api/skills");
     check("web API lists the shelf", Array.isArray(web.json.skills));
+    const l2 = new Mcp(tokens["loki#2"]); // loki#1 is close to its hourly publish limit
+    await l2.init();
+    const race = await Promise.all([l2, m].map((x) => x.call("publish_skill", { skill_id: "same-id", files })));
+    const won = race.filter((r) => r.data.created === true).length, lost = race.filter((r) => r.data.error === "not_owner").length;
+    check("two users publishing the same id at once: one wins, the other is refused", won === 1 && lost === 1 && github.state.conflicts === 0, race.map((r) => r.data));
+    github.state.fail = { status: 403, headers: {}, message: "Resource not accessible by personal access token" };
+    const denied = await l2.call("publish_skill", { skill_id: "denied", files });
+    github.state.fail = { status: 403, headers: { "retry-after": "60" }, message: "You have exceeded a secondary rate limit" };
+    const limited = await l2.call("publish_skill", { skill_id: "denied", files });
+    github.state.fail = null;
+    check("a rejected token and a rate limit are told apart", denied.data.error === "github_token_rejected" && limited.data.error === "github_rate_limited" && !JSON.stringify(denied.data).includes("fake-github-token"), [denied.data, limited.data]);
     const long = "Explains how to call the orders API end to end. ".repeat(8).trim();
     const multi = await a.call("publish_skill", { skill_id: "multi-desc", files: [{ path: "SKILL.md", content: `---\nname: multi-desc\ndescription: >\n  First line of the description\n  and a second line.\n---\n# multi\n` }] });
     const multi2 = await a.call("publish_skill", { skill_id: "long-desc", files: [{ path: "SKILL.md", content: `---\nname: long-desc\ndescription: ${long}\n---\n# long\n` }] });
