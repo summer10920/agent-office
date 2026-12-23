@@ -16,12 +16,15 @@ import {
   drawSky,
   drawTV,
   drawTVGlow,
+  drawFanShadows,
+  drawStringLights,
   nightFactor,
   renderStatic,
   type DeskView,
 } from "./art";
-import { placeLabels } from "./labels";
-import { BOARD, H, LAYOUT, PUNCH_CLOCK, RACK, SHELF, SOFA_A, W, nodePos, type Desk, type Vec } from "./layout";
+import { RES, refine, snap } from "./fine";
+import { placeLabels, type Block } from "./labels";
+import { BOARD, H, LAYOUT, PUNCH_CLOCK, RACK, SHELF, SOFA_A, W, nodePos, type Desk } from "./layout";
 import { drawBook, drawBubble, drawChar, drawChip, drawEnvelope, drawNote, drawUnread, drawZs } from "./sprite";
 import { hash as hashStr } from "./sprite";
 import { Cat, Vacuum, type PetWorld } from "./pets";
@@ -70,8 +73,6 @@ interface View {
 }
 
 const BG = "#0b0e14";
-/** floor in front of the lounge armchair */
-const CHAIR_FRONT = "206,192";
 
 export class Office2D {
   /** Fake the local hour (0-24) for testing the day/night sky. null = real clock. */
@@ -83,6 +84,7 @@ export class Office2D {
   private off: HTMLCanvasElement;
   private octx: CanvasRenderingContext2D;
   private statics: HTMLCanvasElement;
+  private big: HTMLCanvasElement | null = null;
   private actors = new Map<string, Actor>();
   private agents = new Map<string, SnapshotAgent>();
   private deskOf = new Map<string, number>();
@@ -108,6 +110,8 @@ export class Office2D {
   private facts: { text: string; at: number }[] = [];
   private printAt = 8;
   private labelSlots = new Map<string, number>();
+  /** badges and bubbles drawn this frame (logical pixels), kept clear of name tags */
+  private badges: Block[] = [];
   private cat: Cat;
   private vac = new Vacuum();
 
@@ -154,22 +158,19 @@ export class Office2D {
   constructor(private canvas: HTMLCanvasElement, private opts: Office2DOptions) {
     this.ctx = canvas.getContext("2d");
     this.off = document.createElement("canvas");
-    this.off.width = W;
-    this.off.height = H;
+    this.off.width = W * RES;
+    this.off.height = H * RES;
     this.octx = this.off.getContext("2d")!;
     this.octx.imageSmoothingEnabled = false;
-    this.statics = renderStatic();
+    this.octx.scale(RES, RES); // everything below draws in logical pixels
+    this.statics = refine(renderStatic());
     const pw: PetWorld = {
       rand: () => Math.random(),
       agents: () => [...this.actors.values()].filter((a) => !a.gone && !a.leaving).map((a) => ({ id: a.id, x: a.x, y: a.y })),
       freeSpots: () => {
         const used = new Set<number>();
         for (const v of this.sleepOf.values()) used.add(v.idx);
-        return LAYOUT.sleepSpots.filter((sp) => sp.kind !== "stand" && !used.has(sp.idx)).map((sp) => {
-          const spot = { idx: sp.idx, x: sp.pos.x, y: sp.pos.y, node: sp.node, via: [] as Vec[] };
-          // the armchair's back faces the aisle, so jump on from the front
-          return sp.kind === "chair" ? { ...spot, node: CHAIR_FRONT, via: [nodePos(CHAIR_FRONT)] } : spot;
-        });
+        return LAYOUT.sleepSpots.filter((sp) => sp.kind !== "stand" && !used.has(sp.idx)).map((sp) => ({ idx: sp.idx, x: sp.pos.x, y: sp.pos.y, node: sp.node }));
       },
       spotTaken: (idx) => {
         for (const v of this.sleepOf.values()) if (v.idx === idx) return true;
@@ -396,7 +397,7 @@ export class Office2D {
 
     // ---- scene
     drawSky(o, hour, t);
-    o.drawImage(this.statics, 0, 0);
+    o.drawImage(this.statics, 0, 0, W, H);
 
     drawClock(o, new Date());
     drawElevatorBack(o, this.doorOpen);
@@ -442,11 +443,13 @@ export class Office2D {
       drawDeskDynamic(o, v, t);
     }
 
+    drawFanShadows(o, nf, t);
     this.drawAmbient(o, t);
     this.vac.draw(o);
     // depth-sorted scene: actors, cat, sofa backs, elevator doors
     const labels: Label[] = [];
     this.overs = [];
+    this.badges = [];
     const items: { y: number; fn: () => void }[] = [];
     for (const a of this.actors.values()) {
       if (a.gone) continue;
@@ -464,6 +467,21 @@ export class Office2D {
     items.push({ y: 48.9, fn: () => drawElevatorDoors(o, this.doorOpen, t) });
     items.sort((p, q) => p.y - q.y);
     for (const it of items) it.fn();
+    // lighting
+    if (nf > 0.02) {
+      o.globalAlpha = 0.34 * nf;
+      o.fillStyle = "#0a1038";
+      o.fillRect(0, 0, W, H);
+      o.globalAlpha = 1;
+      drawLamps(o, nf, t);
+      drawTVGlow(o, nf, t);
+      for (const v of views) if (v.mode === "busy" || v.mode === "idle") drawDeskGlow(o, v, 0.6 + 0.4 * nf);
+    } else {
+      for (const v of views) if (v.mode === "busy") drawDeskGlow(o, v, 0.5);
+    }
+
+    // lights and status badges are not dimmed at night
+    drawStringLights(o, nf, t);
     for (const fn of this.overs) fn();
     const list = [...this.actors.values()].filter((a) => !a.gone);
     // flying envelopes between chatting agents
@@ -479,19 +497,6 @@ export class Office2D {
       drawEnvelope(o, ex - 3, ey - 2);
     }
 
-    // lighting
-    if (nf > 0.02) {
-      o.globalAlpha = 0.34 * nf;
-      o.fillStyle = "#0a1038";
-      o.fillRect(0, 0, W, H);
-      o.globalAlpha = 1;
-      drawLamps(o, nf, t);
-      drawTVGlow(o, nf, t);
-      for (const v of views) if (v.mode === "busy" || v.mode === "idle") drawDeskGlow(o, v, 0.6 + 0.4 * nf);
-    } else {
-      for (const v of views) if (v.mode === "busy") drawDeskGlow(o, v, 0.5);
-    }
-
     this.drawHotspots(o, t);
 
     // ---- blit
@@ -504,9 +509,35 @@ export class Office2D {
     ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = BG;
     ctx.fillRect(0, 0, cw, ch);
-    ctx.drawImage(this.off, 0, 0, W, H, ox, oy, Math.round(W * s), Math.round(H * s));
+    this.blit(ctx, ox, oy, s);
 
     this.drawText(ctx, labels, v2(this.view), t);
+  }
+
+  /**
+   * Copies the scene to the page. At small, uneven scales plain nearest-neighbour would make some pixels visibly fatter
+   * than others, so it is first enlarged to the next whole scale and then shrunk smoothly.
+   */
+  private blit(ctx: CanvasRenderingContext2D, ox: number, oy: number, s: number): void {
+    const w = Math.round(W * s);
+    const h = Math.round(H * s);
+    const k = Math.ceil(s / RES - 0.01);
+    if (k > 4 || Math.abs(s / RES - k) < 0.02) {
+      ctx.drawImage(this.off, ox, oy, w, h);
+      return;
+    }
+    const big = (this.big ??= document.createElement("canvas"));
+    if (big.width !== this.off.width * k || big.height !== this.off.height * k) {
+      big.width = this.off.width * k;
+      big.height = this.off.height * k;
+    }
+    const bctx = big.getContext("2d")!;
+    bctx.imageSmoothingEnabled = false;
+    bctx.drawImage(this.off, 0, 0, big.width, big.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "medium";
+    ctx.drawImage(big, ox, oy, w, h);
+    ctx.imageSmoothingEnabled = false;
   }
 
   private drawHotspots(o: CanvasRenderingContext2D, t: number): void {
@@ -608,11 +639,11 @@ export class Office2D {
       if (sel || hov) this.ring(o, a.x, a.y + (a.onSofa ? 4 : 0), sel);
       if (ground && !inDoor) {
         o.fillStyle = "rgba(0,0,0,0.16)";
-        o.fillRect(Math.round(a.x) - 5, Math.round(a.y), 11, 1);
+        o.fillRect(snap(a.x) - 5, snap(a.y), 11, 1);
         o.fillStyle = "rgba(0,0,0,0.3)";
-        o.fillRect(Math.round(a.x) - 4, Math.round(a.y), 9, 1);
+        o.fillRect(snap(a.x) - 4, snap(a.y), 9, 1);
         o.fillStyle = "rgba(0,0,0,0.2)";
-        o.fillRect(Math.round(a.x) - 3, Math.round(a.y) + 1, 7, 1);
+        o.fillRect(snap(a.x) - 3, snap(a.y) + 1, 7, 1);
       }
     } else if (sel || hov) this.ring(o, a.x, a.y + 4, sel);
     const dim = a.status === "offline" ? 0.5 : 1;
@@ -638,11 +669,13 @@ export class Office2D {
     else if (pose === "sleepLie") headTop = a.y - 5;
     if (a.look.style === 2) headTop -= 1;
     let cur = headTop - 2;
+    const block = (cx: number, top: number, w: number, h: number): void => { this.badges.push({ owner: a.id, x: cx - w / 2, y: top, w, h }); };
     if (a.sleeping) drawZs(o, a.x + (hashStr(a.id) % 3), headTop, t + (hashStr(a.id) % 7), this.counts.sleeping > 5 ? 1 : 3);
     if (a.sipping) drawNote(o, a.x + 6, headTop + 2, a.anim);
     const bub = a.bubble;
     if (bub) {
       drawBubble(o, a.x, cur + 1, bub, a.anim);
+      block(a.x, cur - 9, 15, 10);
       cur -= bub === "bang" ? 11 : bub === "think" ? 11 : 9;
     }
     if (a.browsing) {
@@ -656,10 +689,20 @@ export class Office2D {
     if (seated && !bub) {
       // seated typists: badges sit beside the head so pods stay readable
       drawChip(o, a.x + 10, headTop, a.status, a.anim, false);
-      if (a.unread > 0) drawUnread(o, a.x - 10, headTop, a.anim, false);
+      block(a.x + 10, headTop, 11, 11);
+      if (a.unread > 0) {
+        // stacked on the status badge, away from the desk: the other side of the head belongs to the next seat's badge
+        const top = headTop + (seated.face === "d" ? -11.5 : 11.5);
+        drawUnread(o, a.x + 10, top, a.anim, false);
+        this.badges.push({ owner: "", x: a.x + 4.5, y: top, w: 11, h: 12 }); // the own name tag moves aside too
+      }
     } else if (!(a.sleeping && this.counts.sleeping > 4)) {
       drawChip(o, a.x, cur - 13, a.status, a.anim);
-      if (a.unread > 0) drawUnread(o, a.x + 11, cur - 13, a.anim);
+      block(a.x, cur - 13, 11, 13);
+      if (a.unread > 0) {
+        drawUnread(o, a.x + 11, cur - 13, a.anim);
+        block(a.x + 11, cur - 13, 11, 14);
+      }
       cur -= 14;
     } else cur -= 2;
     labels.push({ id: a.id, x: a.x, top: cur, hex: a.hex });
@@ -670,13 +713,13 @@ export class Office2D {
     const rx = selected ? 8 : 7;
     const ry = selected ? 3 : 2.5;
     o.fillStyle = selected ? "#ffffff" : "rgba(255,255,255,0.55)";
-    for (let i = 0; i < 28; i++) {
-      const ang = (i / 28) * Math.PI * 2;
-      o.fillRect(Math.round(x + Math.cos(ang) * rx), Math.round(y + Math.sin(ang) * ry), 1, 1);
+    for (let i = 0; i < 56; i++) {
+      const ang = (i / 56) * Math.PI * 2;
+      o.fillRect(snap(x + Math.cos(ang) * rx), snap(y + Math.sin(ang) * ry), 1, 1);
     }
     if (selected) {
       o.fillStyle = "rgba(255,255,255,0.18)";
-      o.fillRect(Math.round(x) - 6, Math.round(y) - 1, 13, 3);
+      o.fillRect(snap(x) - 6, snap(y) - 1, 13, 3);
     }
   }
 
@@ -803,6 +846,7 @@ export class Office2D {
       h,
       cw,
       this.labelSlots,
+      this.badges.map((b) => ({ owner: b.owner, x: ox + b.x * s, y: oy + b.y * s, w: b.w * s, h: b.h * s })),
     );
     for (const p of placed) {
       if (!p.moved) continue;

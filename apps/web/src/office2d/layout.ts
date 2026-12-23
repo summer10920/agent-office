@@ -228,7 +228,7 @@ function buildLayout(): Layout {
   addSpot("sofa", "side", 301, 145, 145, "l", 313);
   addSpot("sofa", "side", 301, 159, 159, "l", 313);
   addSpot("sofa", "side", 301, 175, 175, "l", 313);
-  addSpot("chair", "side", 206, 171, 159, "r");
+  addSpot("chair", "side", 206, 171, 192, "r"); // from below: its back faces the aisle above
   addSpot("bean", "front", 222, 138, 129, "d");
   addSpot("bean", "front", 222, 153, 159, "d");
   addSpot("cushion", "lie", 236, 168, 159, "r");

@@ -1,5 +1,6 @@
 // Pixel characters and small pixel icons (all drawn with fillRect, no assets).
 
+import { FW, Sprite, pixFine, snap } from "./fine";
 import type { Dir } from "./layout";
 
 export interface Look {
@@ -72,16 +73,18 @@ const EYE = "#1b1b2a";
 const SHOE = "#1d1d28";
 
 export function drawChar(ctx: CanvasRenderingContext2D, x: number, y: number, look: Look, o: DrawOpts): void {
-  const px = Math.round(x);
-  const py = Math.round(y);
+  // painted around the origin, shown at (x, y) at the end; `fx` are translucent effects on top
+  const px = 0;
+  const py = 0;
+  const sp = new Sprite();
+  const fx: [number, number, string][] = [];
   const prevAlpha = ctx.globalAlpha;
   if (o.alpha !== undefined) ctx.globalAlpha = prevAlpha * o.alpha;
   const mirror = o.dir === "l";
   let ox = px - 4;
   let oy = py - 12;
   const R = (rx: number, ry: number, w: number, h: number, c: string): void => {
-    ctx.fillStyle = c;
-    ctx.fillRect(ox + (mirror ? 8 - rx - w : rx), oy + ry, w, h);
+    sp.rect(ox + (mirror ? 8 - rx - w : rx), oy + ry, w, h, c);
   };
 
   switch (o.pose) {
@@ -110,12 +113,7 @@ export function drawChar(ctx: CanvasRenderingContext2D, x: number, y: number, lo
           R(5, 3 + bob, 1, 1, EYE);
         }
         if (typingF) {
-          ctx.fillStyle = "rgba(150,210,255,0.35)";
-          ctx.fillRect(ox + 1, oy + 2 + bob, 6, 1);
-          if (Math.floor(o.t * 7) % 3 === 0) {
-            ctx.fillStyle = "rgba(255,255,255,0.8)";
-            ctx.fillRect(ox + 4, oy - 2, 1, 1);
-          }
+          if (Math.floor(o.t * 7) % 3 === 0) fx.push([ox + 4, oy - 2, "rgba(255,255,255,0.8)"]);
         }
         break;
       }
@@ -133,11 +131,8 @@ export function drawChar(ctx: CanvasRenderingContext2D, x: number, y: number, lo
       R(0, 3 + lf, 1, 2, typing ? "#ffe9cf" : look.skin);
       R(7, 3 + rf, 1, 2, typing ? "#ffe9cf" : look.skin);
       if (typing) {
-        ctx.fillStyle = "rgba(150,210,255,0.6)";
-        ctx.fillRect(ox + 1, oy, 6, 1);
-        ctx.fillRect(ox + 1, oy + 5, 6, 1);
-        ctx.fillStyle = "rgba(255,255,255,0.8)";
-        if (Math.floor(o.t * 7) % 3 === 0) ctx.fillRect(ox + 3, oy - 2, 1, 1);
+        R(1, 0, 6, 1, mix(look.hair, "#96d2ff", 0.6)); // rim light from the screen
+        if (Math.floor(o.t * 7) % 3 === 0) fx.push([ox + 3, oy - 2, "rgba(255,255,255,0.8)"]);
       }
       if (!typing) {
         // idle: slow head sway
@@ -173,8 +168,7 @@ export function drawChar(ctx: CanvasRenderingContext2D, x: number, y: number, lo
       ox = px - 6;
       oy = py - 5;
       const Q = (rx: number, ry: number, w: number, h: number, c: string): void => {
-        ctx.fillStyle = c;
-        ctx.fillRect(ox + (mirror ? 13 - rx - w : rx), oy + ry, w, h);
+        sp.rect(ox + (mirror ? 13 - rx - w : rx), oy + ry, w, h, c);
       };
       const br = Math.floor(o.t * 1.2) % 2;
       Q(0, 1, 4, 4, "#f4f1ea");
@@ -274,10 +268,8 @@ export function drawChar(ctx: CanvasRenderingContext2D, x: number, y: number, lo
             R(6, 2, 2, 1, "#6b4226");
             R(7, 5, 1, 2, look.skin);
             // steam
-            ctx.fillStyle = "rgba(255,255,255,0.7)";
             const s = Math.floor(o.t * 4) % 3;
-            ctx.fillRect(ox + (mirror ? 8 - 7 : 7), oy - 1 - s, 1, 1);
-            ctx.fillRect(ox + (mirror ? 8 - 6 : 6), oy - 3 - s, 1, 1);
+            fx.push([ox + (mirror ? 8 - 7 : 7), oy - 1 - s, "rgba(255,255,255,0.7)"], [ox + (mirror ? 8 - 6 : 6), oy - 3 - s, "rgba(255,255,255,0.7)"]);
           } else {
             R(7, 6, 2, 3, o.item === "cup" ? "#f4f1ea" : "#e8a43a");
             if (o.item === "cup") R(7, 6, 2, 1, "#6b4226");
@@ -321,164 +313,210 @@ export function drawChar(ctx: CanvasRenderingContext2D, x: number, y: number, lo
       }
     }
   }
+  const shine = mix(look.hair, "#ffffff", 0.28);
+  sp.draw(ctx, x, y, "#1a1626", (fine, i) => {
+    const c = fine[i];
+    if (c === look.hair && !fine[i - FW * 2] && fine[i - FW] === look.hair && i % 5 !== 0) return shine;
+    if (c === look.shirt && fine[i + 1] !== look.shirt) return look.shirtDark;
+    return null;
+  });
+  const bx = snap(x);
+  const by = snap(y);
+  // faces: open eyes get a glint, closed ones become a thin line, and two open eyes a small mouth between them
+  const eyes = sp.find(EYE);
+  for (const e of eyes) {
+    const closed = eyes.some((q) => q.y === e.y && Math.abs(q.x - e.x) === 1);
+    ctx.fillStyle = closed ? look.skin : "#ffffff";
+    ctx.fillRect(bx + e.x, by + e.y, closed ? 1 : 0.5, 0.5);
+  }
+  if (eyes.length === 2 && eyes[0]!.y === eyes[1]!.y && eyes[1]!.x - eyes[0]!.x === 3) {
+    ctx.fillStyle = shade(look.skin, 0.68);
+    ctx.fillRect(bx + eyes[0]!.x + 1.5, by + eyes[0]!.y + 1, 1, 0.5);
+  }
+  for (const [ex, ey, c] of fx) {
+    ctx.fillStyle = c;
+    ctx.fillRect(bx + ex, by + ey, 1, 1);
+  }
   ctx.globalAlpha = prevAlpha;
 }
 
 const BADGE_FILL: Record<string, string> = { busy: "#bdeccb", chilling: "#ffe5a6", sleeping: "#c8d3ff" };
 const BADGE_INK: Record<string, string> = { busy: "#14502a", chilling: "#6b3d0e", sleeping: "#232f8a" };
 
-function pix(ctx: CanvasRenderingContext2D, rows: string[], x: number, y: number, c: string): void {
-  ctx.fillStyle = c;
-  for (let r = 0; r < rows.length; r++) {
-    const row = rows[r]!;
-    for (let k = 0; k < row.length; k++) if (row[k] === "#") ctx.fillRect(x + k, y + r, 1, 1);
-  }
-}
+const OUT = "#10141c";
 
-/** rounded 11x11 badge with a light fill, 1px dark outline and a pointer; returns the icon origin. */
+/** rounded 11x11 badge with a light fill, dark outline and a pointer; returns the origin of its 7x7 icon area. */
 function badge(ctx: CanvasRenderingContext2D, x: number, y: number, fill: string, pointer: boolean): { ix: number; iy: number } {
-  ctx.fillStyle = "#10141c";
-  ctx.fillRect(x + 1, y, 9, 11);
-  ctx.fillRect(x, y + 1, 11, 9);
-  if (pointer) {
-    ctx.fillRect(x + 4, y + 11, 3, 1);
-    ctx.fillRect(x + 5, y + 12, 1, 1);
-  }
-  ctx.fillStyle = fill;
-  ctx.fillRect(x + 2, y + 1, 7, 9);
-  ctx.fillRect(x + 1, y + 2, 9, 7);
-  if (pointer) ctx.fillRect(x + 5, y + 10, 1, 1);
+  const slab = (d: number, c: string): void => {
+    ctx.fillStyle = c;
+    ctx.fillRect(x + d + 1.5, y + d, 8 - d * 2, 11 - d * 2);
+    ctx.fillRect(x + d + 0.5, y + d + 0.5, 10 - d * 2, 10 - d * 2);
+    ctx.fillRect(x + d, y + d + 1.5, 11 - d * 2, 8 - d * 2);
+  };
+  slab(0, OUT);
+  if (pointer) for (let i = 0; i < 4; i++) ctx.fillRect(x + 3.5 + i * 0.5, y + 11 + i * 0.5, 4 - i, 0.5);
+  slab(0.75, fill);
+  ctx.fillStyle = "rgba(255,255,255,0.55)";
+  ctx.fillRect(x + 2.5, y + 1, 6, 0.5);
+  if (pointer) for (let i = 0; i < 4; i++) ctx.fillStyle = fill, ctx.fillRect(x + 4 + i * 0.5, y + 10 + i * 0.5, 3 - i, 0.5);
   return { ix: x + 2, iy: y + 2 };
 }
+
+const LAPTOP = [
+  ".############.",
+  ".#ssssssssss#.",
+  ".#ssssssssss#.",
+  ".#ssssssssss#.",
+  ".#ssssssssss#.",
+  ".#ssssssssss#.",
+  ".#ssssssssss#.",
+  ".############.",
+  "..............",
+  "##############",
+  "#k.k.k.k.k.k.#",
+  "#.k.kkkkk.k.k#",
+  "##############",
+];
+const CUP = [
+  "##########....",
+  "#cccccccc####.",
+  "#cccccccc#..##",
+  "#wwwwwwww#...#",
+  "#wwwwwwww#...#",
+  "#wwwwwwww#..##",
+  "#wwwwwwww####.",
+  ".#wwwwww#.....",
+  "..######......",
+];
+const Z_BIG = ["#######", "#######", "....##.", "...##..", "..##...", ".##....", "#######", "#######"];
+const Z_SMALL = ["#####", "...#.", "..#..", ".#...", "#####"];
+const MAIL = [
+  "##############",
+  "##wwwwwwwwww##",
+  "#w##wwwwww##w#",
+  "#www##ww##www#",
+  "#wwwww##wwwww#",
+  "#wwww#ww#wwww#",
+  "#ww##wwww##ww#",
+  "#w#wwwwwwww#w#",
+  "##############",
+];
 
 /** status badge, 11x13 incl. pointer; (cx, top) = top centre. Shape (not colour) tells the status. */
 export function drawChip(ctx: CanvasRenderingContext2D, cx: number, top: number, status: string, t: number, pointer = true): void {
   if (status === "offline") return;
-  const fill = BADGE_FILL[status] ?? "#dddddd";
   const ink = BADGE_INK[status] ?? "#222222";
-  const { ix, iy } = badge(ctx, Math.round(cx) - 5, Math.round(top), fill, pointer);
+  const { ix, iy } = badge(ctx, snap(cx) - 5.5, snap(top), BADGE_FILL[status] ?? "#dddddd", pointer);
   if (status === "busy") {
-    pix(ctx, [".#####.", ".#...#.", ".#...#.", ".#####.", "#######", "#.#.#.#", "#######"], ix, iy, ink);
-    const k = Math.floor(t * 3) % 3;
+    pixFine(ctx, LAPTOP, ix, iy, { "#": ink, s: "#e9fff0", k: "#5aa878" });
+    // lines of code being typed
+    const k = Math.floor(t * 6) % 24;
     ctx.fillStyle = "#1fa34a";
-    ctx.fillRect(ix + 2 + k, iy + 1 + (Math.floor(t * 1.5) % 2), 1, 1);
+    [3, 4, 2.5].forEach((w, row) => {
+      const n = Math.min(w, Math.max(0, k * 0.5 - row * 3));
+      if (n > 0) ctx.fillRect(ix + 1.5 + (row % 2) * 0.5, iy + 1 + row, n, 0.5);
+    });
   } else if (status === "chilling") {
     const f = Math.floor(t * 2) % 2;
-    pix(ctx, f ? [".#.#...", "..#.#.."] : ["..#.#..", ".#.#..."], ix, iy, "#9a8a78");
-    pix(ctx, ["#####..", "#####.#", "#####.#", "#####.#", ".###.#."], ix, iy + 2, ink);
-    ctx.fillStyle = "#c98a3a";
-    ctx.fillRect(ix + 1, iy + 3, 3, 1);
+    ctx.fillStyle = "#9a8a78";
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) ctx.fillRect(ix + 1 + i * 1.5 + ((j + i + f) % 2) * 0.5, iy + j * 0.5, 0.5, 0.5);
+    pixFine(ctx, CUP, ix, iy + 2.5, { "#": ink, c: "#b9783a", w: "#ffffff" });
   } else {
-    const f = Math.floor(t * 1.5) % 2;
-    pix(ctx, ["..###", ".##..", "##...", ".##..", "..###"], ix, iy + 1, ink);
-    pix(ctx, ["###", ".#.", "###"], ix + 4, iy + f, "#5565d8");
+    const f = (Math.floor(t * 1.5) % 2) * 0.5;
+    pixFine(ctx, Z_BIG, ix, iy + 2.5, { "#": ink });
+    pixFine(ctx, Z_SMALL, ix + 4.5, iy + f, { "#": "#5565d8" });
   }
 }
 
 /** white envelope with a red dot, bobbing; 11x13 badge placed beside the status badge. */
 export function drawUnread(ctx: CanvasRenderingContext2D, cx: number, top: number, t: number, pointer = true): void {
-  const bob = Math.floor(t * 2) % 2;
-  const { ix, iy } = badge(ctx, Math.round(cx) - 5, Math.round(top) + bob, "#f4f6fb", pointer);
-  pix(ctx, ["#######", "##...##", "#.#.#.#", "#..#..#", "#######"], ix, iy + 1, "#3a4258");
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(ix + 1, iy + 2, 5, 3);
-  pix(ctx, ["#######", "##...##", "#.#.#.#", "#..#..#", "#######"], ix, iy + 1, "#3a4258");
-  ctx.fillStyle = "#ef4444";
-  ctx.fillRect(ix + 5, iy - 1, 3, 3);
-  ctx.fillStyle = "#10141c";
-  ctx.fillRect(ix + 4, iy - 1, 1, 3);
-  ctx.fillRect(ix + 5, iy - 2, 3, 1);
+  const { ix, iy } = badge(ctx, snap(cx) - 5.5, snap(top + 0.5 + Math.sin(t * 4) * 0.5), "#f4f6fb", pointer);
+  pixFine(ctx, MAIL, ix, iy + 1.5, { "#": "#3a4258", w: "#ffffff" });
+  pixFine(ctx, ["..####..", ".#rrrr#.", "#rrrrrr#", "#rrrrrr#", "#rrrrrr#", "#rrrrrr#", ".#rrrr#.", "..####.."], ix + 4.5, iy - 2, { "#": OUT, r: "#ef4444" });
 }
 
 export function drawEnvelope(ctx: CanvasRenderingContext2D, x: number, y: number): void {
-  const ix = Math.round(x);
-  const iy = Math.round(y);
-  ctx.fillStyle = "#10141c";
-  ctx.fillRect(ix - 1, iy - 1, 9, 7);
-  ctx.fillStyle = "#fff6d6";
-  ctx.fillRect(ix, iy, 7, 5);
-  ctx.fillStyle = "#c9a14a";
-  ctx.fillRect(ix, iy, 7, 1);
-  ctx.fillRect(ix + 1, iy + 1, 1, 1);
-  ctx.fillRect(ix + 5, iy + 1, 1, 1);
-  ctx.fillRect(ix + 2, iy + 2, 1, 1);
-  ctx.fillRect(ix + 4, iy + 2, 1, 1);
-  ctx.fillRect(ix + 3, iy + 3, 1, 1);
+  const ix = snap(x);
+  const iy = snap(y);
+  ctx.fillStyle = OUT;
+  ctx.fillRect(ix - 0.5, iy - 1, 8, 6.5);
+  ctx.fillRect(ix - 1, iy - 0.5, 9, 5.5);
+  pixFine(ctx, MAIL, ix, iy, { "#": "#c9a14a", w: "#fff6d6" });
 }
 
 export function drawBook(ctx: CanvasRenderingContext2D, cx: number, y: number, t: number): void {
-  const x = Math.round(cx) - 4;
-  const iy = Math.round(y) + (Math.floor(t * 3) % 2 === 0 ? 0 : -1);
+  const x = snap(cx) - 4;
+  const iy = snap(y) + (Math.floor(t * 3) % 2 === 0 ? 0 : -0.5);
   ctx.fillStyle = "#10141c";
   ctx.fillRect(x - 1, iy - 1, 10, 8);
   ctx.fillStyle = "#f4f1ea";
   ctx.fillRect(x, iy, 8, 6);
   ctx.fillStyle = "#3b82f6";
   ctx.fillRect(x, iy, 1, 6);
-  ctx.fillRect(x + 3, iy, 2, 6);
+  ctx.fillRect(x + 7, iy, 1, 6);
+  ctx.fillRect(x + 3.75, iy, 0.5, 6);
   ctx.fillStyle = "#8aa4c8";
-  ctx.fillRect(x + 6, iy + 1, 1, 1);
-  ctx.fillRect(x + 6, iy + 3, 1, 1);
+  for (let i = 0; i < 4; i++) {
+    ctx.fillRect(x + 1.5, iy + 1 + i, i === 3 ? 1 : 2, 0.5);
+    ctx.fillRect(x + 4.5, iy + 1 + i, i === 2 ? 1.5 : 2, 0.5);
+  }
 }
 
 export function drawBubble(ctx: CanvasRenderingContext2D, cx: number, bottom: number, kind: "dots" | "bang" | "think", t: number): void {
-  const x = Math.round(cx);
-  const b = Math.round(bottom);
-  if (kind === "think") {
-    ctx.fillStyle = "#10141c";
-    ctx.fillRect(x - 7, b - 9, 15, 8);
-    ctx.fillRect(x - 6, b - 10, 13, 10);
-    ctx.fillRect(x - 1, b - 1, 3, 3);
-    ctx.fillStyle = "#f2f4fa";
-    ctx.fillRect(x - 6, b - 8, 13, 6);
-    ctx.fillRect(x - 5, b - 9, 11, 8);
-    ctx.fillRect(x, b - 1, 2, 2);
-    const k = Math.floor(t * 2.5) % 4;
-    for (let i = 0; i < 3; i++) {
-      if (i < k || k === 3) {
-        ctx.fillStyle = "#4a5368";
-        ctx.fillRect(x - 4 + i * 3, b - 6, 2, 2);
-      }
-    }
+  const x = snap(cx) + 0.5;
+  const b = snap(bottom);
+  /** rounded box centred on x, from `top` down to `b` */
+  const box = (w: number, h: number, d: number, c: string): void => {
+    ctx.fillStyle = c;
+    ctx.fillRect(x - w / 2 + d + 1, b - h + d, w - 2 - d * 2, h - d * 2);
+    ctx.fillRect(x - w / 2 + d + 0.5, b - h + d + 0.5, w - 1 - d * 2, h - 1 - d * 2);
+    ctx.fillRect(x - w / 2 + d, b - h + d + 1, w - d * 2, h - 2 - d * 2);
+  };
+  if (kind === "bang") {
+    box(9, 10, 0, OUT);
+    box(9, 10, 0.75, "#ef4444");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(x - 0.75, b - 8, 1.5, 4);
+    ctx.fillRect(x - 0.75, b - 3, 1.5, 1.5);
     return;
   }
-  if (kind === "dots") {
-    ctx.fillStyle = "#10141c";
-    ctx.fillRect(x - 7, b - 8, 15, 8);
-    ctx.fillRect(x - 1, b, 3, 1);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(x - 6, b - 7, 13, 6);
-    ctx.fillRect(x - 1, b - 1, 3, 1);
-    ctx.fillRect(x, b, 1, 1);
-    const k = Math.floor(t * 3) % 3;
-    for (let i = 0; i < 3; i++) {
-      ctx.fillStyle = i === k ? "#10141c" : "#7b8494";
-      ctx.fillRect(x - 4 + i * 3, b - 4 - (i === k ? 1 : 0), 2, 2);
-    }
+  const think = kind === "think";
+  const fill = think ? "#f2f4fa" : "#ffffff";
+  const h = think ? 10 : 8;
+  box(15, h, 0, OUT);
+  if (think) {
+    ctx.fillRect(x - 1, b, 2.5, 2);
+    box(15, h, 0.75, fill);
+    ctx.fillRect(x - 0.5, b + 0.5, 1.5, 1);
   } else {
-    ctx.fillStyle = "#10141c";
-    ctx.fillRect(x - 4, b - 10, 9, 10);
-    ctx.fillStyle = "#ef4444";
-    ctx.fillRect(x - 3, b - 9, 7, 8);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(x, b - 8, 1, 4);
-    ctx.fillRect(x, b - 3, 1, 1);
+    ctx.fillRect(x - 1.5, b, 3, 0.5);
+    ctx.fillRect(x - 1, b + 0.5, 2, 0.5);
+    ctx.fillRect(x - 0.5, b + 1, 1, 0.5);
+    box(15, h, 0.75, fill);
+    ctx.fillRect(x - 0.75, b - 1, 1.5, 1.5);
+  }
+  const k = Math.floor(t * (think ? 2.5 : 3)) % (think ? 4 : 3);
+  for (let i = 0; i < 3; i++) {
+    if (think && i >= k && k !== 3) continue;
+    const on = !think && i === k;
+    const dx = x - 4.25 + i * 3.25;
+    const dy = b - (think ? 6 : 5) - (on ? 0.5 : 0);
+    ctx.fillStyle = think ? "#4a5368" : on ? OUT : "#7b8494";
+    ctx.fillRect(dx + 0.5, dy, 1, 2);
+    ctx.fillRect(dx, dy + 0.5, 2, 1);
   }
 }
 
 export function drawZs(ctx: CanvasRenderingContext2D, x: number, headY: number, t: number, n = 3): void {
   for (let i = 0; i < n; i++) {
     const ph = (t * 0.55 + i / n) % 1;
-    const zx = Math.round(x + 4 + ph * 6 + (i % 2) * 2);
-    const zy = Math.round(headY - 2 - ph * 14);
-    const s = ph < 0.35 ? 3 : 5;
+    const small = ph < 0.35;
     ctx.globalAlpha = Math.max(0, 1 - Math.max(0, ph - 0.6) / 0.4);
-    ctx.fillStyle = "#e8eeff";
-    ctx.fillRect(zx, zy, s, 1);
-    ctx.fillRect(zx + s - 1, zy + 1, 1, 1);
-    if (s === 5) ctx.fillRect(zx + 1, zy + 2, 1, 1);
-    else ctx.fillRect(zx + 1, zy + 1, 1, 1);
-    ctx.fillRect(zx, zy + s - 1, s, 1);
+    const zx = snap(x + 4 + ph * 6 + (i % 2) * 2);
+    const zy = snap(headY - 2 - ph * 14);
+    const rows = small ? Z_SMALL : Z_BIG;
+    pixFine(ctx, rows, zx + 0.5, zy + 0.5, { "#": "rgba(16,20,28,0.55)" });
+    pixFine(ctx, rows, zx, zy, { "#": "#f2f5ff" });
   }
   ctx.globalAlpha = 1;
 }

@@ -1,6 +1,7 @@
 // Office cat and robot vacuum (purely decorative).
 
 import { LAYOUT, WANDER_NODES, nodePos, type Vec } from "./layout";
+import { Sprite, snap } from "./fine";
 import { nearestNode, route } from "./path";
 
 type Ctx = CanvasRenderingContext2D;
@@ -9,7 +10,7 @@ export interface PetWorld {
   /** positions of visible (non-gone) agents */
   agents(): { id: string; x: number; y: number }[];
   /** free lounge spots (no standing spots) */
-  freeSpots(): { idx: number; x: number; y: number; node: string; via: Vec[] }[];
+  freeSpots(): { idx: number; x: number; y: number; node: string }[];
   spotTaken(idx: number): boolean;
   /** desk tops that nobody sits at; `via` leads from the node up to the spot and is used backwards to leave */
   freeDesks(): { x: number; y: number; node: string; via: Vec[] }[];
@@ -18,7 +19,7 @@ export interface PetWorld {
 
 const rect = (ctx: Ctx, x: number, y: number, w: number, h: number, c: string): void => {
   ctx.fillStyle = c;
-  ctx.fillRect(Math.round(x), Math.round(y), w, h);
+  ctx.fillRect(snap(x), snap(y), w, h);
 };
 
 export class Cat {
@@ -35,7 +36,7 @@ export class Cat {
 
   constructor(private w: PetWorld) {}
 
-  /** Way back down from a desk top or the armchair; empty on the floor. */
+  /** Way back down from a desk top; empty on the floor. */
   private exit: Vec[] = [];
   private via: Vec[] = [];
 
@@ -61,8 +62,8 @@ export class Cat {
       return;
     }
     if (r < 0.55) {
-      const spots: { pos: Vec; node: string; spot?: number; via: Vec[] }[] = [];
-      for (const s of this.w.freeSpots()) spots.push({ pos: { x: s.x, y: s.y + 1 }, node: s.node, spot: s.idx, via: s.via });
+      const spots: { pos: Vec; node: string; spot?: number; via?: Vec[] }[] = [];
+      for (const s of this.w.freeSpots()) spots.push({ pos: { x: s.x, y: s.y + 1 }, node: s.node, spot: s.idx });
       for (const d of this.w.freeDesks()) spots.push({ pos: { x: d.x, y: d.y }, node: d.node, via: d.via });
       if (!spots.length) {
         this.timer = 2;
@@ -71,7 +72,7 @@ export class Cat {
       }
       const sp = spots[Math.floor(this.w.rand() * spots.length)]!;
       const node = LAYOUT.graph.nodes.has(sp.node) ? sp.node : nearestNode(LAYOUT.graph, sp.pos, false);
-      this.via = sp.via;
+      this.via = sp.via ?? [];
       this.goNode(node, [...this.via, sp.pos]);
       this.napAt = sp.pos;
       this.napSpot = sp.spot ?? -1;
@@ -163,13 +164,12 @@ export class Cat {
   }
 
   draw(ctx: Ctx): void {
-    const x = Math.round(this.x);
-    const y = Math.round(this.y);
+    const x = snap(this.x);
+    const y = snap(this.y);
     const m = this.dir === -1;
-    const R = (rx: number, ry: number, w: number, h: number, c: string): void => {
-      ctx.fillStyle = c;
-      ctx.fillRect(x + (m ? -rx - w : rx) , y + ry, w, h);
-    };
+    const sp = new Sprite();
+    const R = (rx: number, ry: number, w: number, h: number, c: string): void => sp.rect(m ? -rx - w : rx, ry, w, h, c);
+    const show = (): void => sp.draw(ctx, x, y, "#3a2010");
     const O = "#e0883a";
     const D = "#a85a22";
     const Wh = "#fff3e0";
@@ -199,6 +199,7 @@ export class Cat {
         R(5, -3, 1, 1, "#2b2b3a");
         R(-6, -1, 3, 1, O);
       }
+      show();
       // little z
       const ph = (this.anim * 0.5) % 1;
       ctx.globalAlpha = 1 - ph;
@@ -237,6 +238,7 @@ export class Cat {
       R(-1, -2, 1, 1 + f, O);
       R(3, -2, 1, 2 - f, O);
     }
+    show();
   }
 }
 
@@ -281,8 +283,8 @@ export class Vacuum {
   }
 
   draw(ctx: Ctx): void {
-    const x = Math.round(this.x);
-    const y = Math.round(this.y);
+    const x = snap(this.x);
+    const y = snap(this.y);
     rect(ctx, x - 4, y - 1, 9, 3, "rgba(0,0,0,0.25)");
     rect(ctx, x - 3, y - 4, 7, 4, "#c9ced8");
     rect(ctx, x - 4, y - 3, 9, 2, "#c9ced8");

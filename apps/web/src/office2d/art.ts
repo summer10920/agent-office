@@ -103,7 +103,7 @@ export function renderStatic(): HTMLCanvasElement {
   // ---- pantry tile area
   for (let y = 44; y < 92; y += 8) {
     for (let x = 192; x < W; x += 8) {
-      rect(ctx, x, y, 8, 8, ((x - 192) / 8 + (y - 44) / 8) % 2 ? "#cfd4df" : "#e1e5ee");
+      rect(ctx, x, y, 8, 8, ((x - 192) / 8 + (y - 44) / 8) % 2 ? "#cfdcd6" : "#eae7dc");
     }
   }
   rect(ctx, 192, 44, W - 192, 3, "rgba(0,0,0,0.16)");
@@ -284,6 +284,9 @@ export function renderStatic(): HTMLCanvasElement {
     }
     rect(ctx, RX, RY + RH, RW, 2, "#1d2030");
   }
+  // supply corner: floor tape around the equipment
+  for (let x = 4; x < 98; x += 6) rect(ctx, x, 173, 4, 1, "#e0b84a");
+  for (let y = 176; y < 198; y += 6) rect(ctx, 98, y, 1, 4, "#e0b84a");
   // water cooler
   ctx.save();
   ctx.translate(-46, 0);
@@ -488,10 +491,16 @@ function drawWorkZone(ctx: Ctx): void {
     rect(ctx, lx, ly, 46, 10, "rgba(255,255,255,0.05)");
     rect(ctx, lx + 1, ly + 1, 44, 8, "rgba(255,255,255,0.04)");
   }
-  // pods: back-to-back desks with divider panels
+  // pods: back-to-back desks with divider panels, each table on a rug of its own colour
+  const podTint = ["#5b8fd0", "#4fa878", "#9a78d0", "#d09a50"];
   PODS.forEach((p, i) => {
     const w = p.cols * 22;
-    rect(ctx, p.px - 4, p.py - 2, w + 8, 44, i % 2 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.07)");
+    rect(ctx, p.px - 4, p.py - 2, w + 8, 44, "rgba(0,0,0,0.07)");
+    ctx.globalAlpha = 0.2;
+    rect(ctx, p.px - 4, p.py - 2, w + 8, 44, podTint[i % podTint.length]!);
+    ctx.globalAlpha = 0.55;
+    rect(ctx, p.px - 4, p.py + 41, w + 8, 1, podTint[i % podTint.length]!);
+    ctx.globalAlpha = 1;
     rect(ctx, p.px - 4, p.py - 2, w + 8, 1, "rgba(255,255,255,0.08)");
   });
   for (const d of LAYOUT.desks) drawDeskStatic(ctx, d, r);
@@ -655,6 +664,74 @@ export function drawLamps(ctx: Ctx, nf: number, t: number): void {
       for (let dy = -rad * 0.6; dy <= rad * 0.6; dy++) {
         const half = Math.round(rad * Math.sqrt(1 - (dy / (rad * 0.6)) ** 2));
         ctx.fillRect(lx - half, ly - 8 + Math.round(dy), half * 2, 1);
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** Bulbs hung along the wall above the windows: [x, y], sagging between hooks. */
+const BULBS: [number, number][] = (() => {
+  const hooks = [30, 68, 107];
+  const out: [number, number][] = [];
+  for (let k = 0; k + 1 < hooks.length; k++) {
+    const x0 = hooks[k]!;
+    const w = hooks[k + 1]! - x0;
+    for (let x = x0; x < hooks[k + 1]!; x++) {
+      const u = (x - x0) / w;
+      out.push([x, Math.round(3 + 4 * 4 * u * (1 - u))]);
+    }
+  }
+  return out;
+})();
+const BULB_COLORS = ["#ffd36a", "#ff8f7a", "#8be0a0", "#8cc8ff"];
+
+/** string lights: dim by day, twinkling with a soft glow at night */
+export function drawStringLights(ctx: Ctx, nf: number, t: number): void {
+  for (const [x, y] of BULBS) rect(ctx, x, y, 1, 1, "#232a40");
+  for (let i = 3; i < BULBS.length; i += 6) {
+    const [x, y] = BULBS[i]!;
+    const k = (i - 3) / 6;
+    const c = BULB_COLORS[k % BULB_COLORS.length]!;
+    const on = 0.7 + 0.3 * Math.sin(t * 1.7 + k * 2.1);
+    if (nf > 0.02) {
+      ctx.globalAlpha = 0.22 * nf * on;
+      rect(ctx, x - 2, y, 5, 5, c);
+      rect(ctx, x - 1, y - 1, 3, 7, c);
+    }
+    ctx.globalAlpha = 0.8 + 0.2 * nf * on;
+    rect(ctx, x - 0.5, y + 1, 2, 1.5, c);
+    rect(ctx, x, y + 2.5, 1, 0.5, c);
+    ctx.globalAlpha = 1;
+  }
+}
+
+/** Slowly turning ceiling fans, seen only as a faint shadow on the floor: [x, y, blade length]. */
+const FANS: [number, number, number][] = [
+  [95, 106, 30],
+  [250, 78, 22],
+  [258, 156, 28],
+];
+export function drawFanShadows(ctx: Ctx, nf: number, t: number): void {
+  ctx.fillStyle = "#0a1020";
+  ctx.globalAlpha = 0.1 * (1 - 0.6 * nf);
+  for (const [cx, cy, len] of FANS) {
+    const a0 = t * 0.9 + cx;
+    // one row at a time, so overlapping parts are not darkened twice; flattened like the rest of the floor
+    for (let dy = -len; dy <= len; dy += 2) {
+      let start = 0;
+      let run = 0;
+      for (let dx = -len; dx <= len + 1; dx++) {
+        const d = Math.hypot(dx, dy);
+        const q = ((Math.atan2(dy, dx) - a0) / (Math.PI / 2)) % 1;
+        const off = Math.abs(q - Math.round(q)) * (Math.PI / 2) * d; // distance from the nearest blade's centre line
+        if (dx <= len && d <= len && (d < 3 || off < 1.5 + d * 0.07)) {
+          if (!run) start = dx;
+          run++;
+        } else if (run) {
+          ctx.fillRect(cx + start, cy + dy / 2, run, 1);
+          run = 0;
+        }
       }
     }
   }
