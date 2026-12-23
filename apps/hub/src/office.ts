@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { LIMITS, PRESENCE, WATCH, colorOf } from "./config";
+import { LIMITS, PRESENCE, WATCH, colorOf, type InboxStatus } from "./config";
 import { GitHubStore } from "./github";
 import { InboxStore, type Msg } from "./inbox";
 import { Registry, RegistryError } from "./registry";
@@ -612,6 +612,13 @@ export class Office extends DurableObject<Env> {
   private collect(a: Live, now: number): Msg[] {
     this.dropExpired(now);
     return a.inbox.filter((m) => m.processing_until <= now);
+  }
+
+  /** For reminders outside the MCP session: counts only, and asking does not make the agent look alive. */
+  inboxStatus(agentId: string): InboxStatus {
+    this.dropExpired(Date.now());
+    const inbox = this.live.get(agentId)?.inbox ?? [];
+    return { agent: agentId, unread: inbox.length, undelivered: inbox.filter((m) => m.deliveries === 0).length };
   }
 
   private async toolPoll(agentId: string, sessionId: string, args: Record<string, unknown>): Promise<ToolOutcome> {

@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -419,6 +419,62 @@ async function scenarios(github) {
       if (!batch.data.messages.length) break;
       await a.call("ack", { ids: batch.data.messages.map((x) => x.id) });
     }
+  }
+
+  section("reminders for idle windows");
+  {
+    const status = async (token) => {
+      const r = await fetch(`${BASE}/api/inbox`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+      return { status: r.status, json: await r.json() };
+    };
+    /** Runs the wake-up hook like Claude Code would; resolves with its exit code and stderr. */
+    const tmp = mkdtempSync(join(tmpdir(), "ao-hook-"));
+    const hook = (token, env = {}, args = []) => {
+      const p = spawn(process.execPath, ["apps/web/public/inbox-hook.mjs", ...args], { stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, TMPDIR: tmp, TEMP: tmp, AGENT_OFFICE_URL: BASE, AGENT_OFFICE_TOKEN: token, AGENT_OFFICE_EVERY: "0.2", AGENT_OFFICE_HOURS: "0.003", ...env } });
+      let err = "", out = "";
+      p.stderr.on("data", (d) => (err += d));
+      p.stdout.on("data", (d) => (out += d));
+      const done = new Promise((r) => p.on("close", (code) => r({ code, err, out })));
+      return { done, running: () => p.exitCode === null, out: () => out, stop: () => p.kill() };
+    };
+    const seen = async () => (await loki.api("/api/state")).json.agents.find((x) => x.id === "loki#1").last_seen_seconds_ago;
+
+    check("inbox status needs an agent token", (await status(null)).status === 401 && (await status("ao_wrong")).status === 401);
+    const empty = await status(tokens["loki#1"]);
+    check("an empty inbox reports nothing", empty.json.agent === "loki#1" && empty.json.unread === 0 && empty.json.undelivered === 0, empty.json);
+
+    const old = hook(tokens["loki#1"]);
+    await sleep(700);
+    const h = hook(tokens["loki#1"]);
+    check("a newer hook replaces the older one", (await old.done).code === 0);
+    await sleep(1500);
+    check("the hook waits while there is nothing to read", h.running());
+    check("asking for the inbox status does not make the agent look alive", (await seen()) >= 1);
+    await b.call("send_direct_message", { to: "loki#1", body: "SECRET-BODY" });
+    const woke = await h.done;
+    check("a new message ends the hook with code 2 and a note without its content", woke.code === 2 && woke.err.includes("loki#1") && !woke.err.includes("SECRET-BODY"), woke);
+    check("no more wake-ups than allowed per hour", (await hook(tokens["loki#1"], { AGENT_OFFICE_MAX_WAKES: "1", AGENT_OFFICE_HOURS: "0.0004" }).done).code === 0);
+
+    mkdirSync(join(tmp, ".cursor"));
+    writeFileSync(join(tmp, ".cursor/mcp.json"), JSON.stringify({ mcpServers: { "agent-office": { url: `${BASE}/mcp`, headers: { Authorization: `Bearer ${tokens["loki#1"]}` } } } }));
+    const cur = hook("", { AGENT_OFFICE_URL: "", CURSOR_PROJECT_DIR: tmp, AGENT_OFFICE_HOURS: "1" }, ["--watch"]);
+    await sleep(1500);
+    const first = cur.out();
+    check("--watch reads .cursor/mcp.json and announces a message once", /^Agent Office: 1 new.*loki#1.*\n$/.test(first) && cur.running(), first);
+    await b.call("send_direct_message", { to: "loki#1", body: "SECRET-BODY" });
+    await sleep(1000);
+    const second = cur.out().slice(first.length);
+    check("--watch keeps running and announces the next one", /^Agent Office: 2 new.*\n$/.test(second) && !cur.out().includes("SECRET-BODY") && cur.running(), second);
+    cur.stop();
+    await cur.done;
+
+    const got = await a.call("poll_inbox", {});
+    const after = await status(tokens["loki#1"]);
+    check("fetched messages are unread but no longer undelivered", after.json.unread === 2 && after.json.undelivered === 0, after.json);
+    await a.call("ack", { ids: got.data.messages.map((x) => x.id) });
+    check("the hook stops when the token is not valid", (await hook("ao_wrong").done).code === 0);
+    rmSync(tmp, { recursive: true, force: true });
   }
 
   section("token lifecycle: instant cut-off");

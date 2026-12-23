@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Snapshot } from "@agent-office/shared";
 import { errMsg } from "./api";
+import { notifier, notifyState } from "./notify";
 import { watchState } from "./watch";
 import { useApp } from "./ctx";
 import { COLOR_HEX } from "@agent-office/shared";
@@ -97,11 +98,16 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
   }, [user.is_admin, snap?.skills]);
 
   // Live state: pushed over a WebSocket, polled while that is down.
-  useEffect(() => watchState((s) => {
-    snapRef.current = s;
-    setSnap(s);
-    engineRef.current?.update(s);
-  }, (e) => toast(errMsg(e))), [toast]);
+  // With notifications on it keeps running in a hidden tab, which is when they are needed.
+  useEffect(() => {
+    const notify = notifier(user.user_name!);
+    return watchState((s) => {
+      notify(s);
+      snapRef.current = s;
+      setSnap(s);
+      engineRef.current?.update(s);
+    }, (e) => toast(errMsg(e)), () => notifyState() === "on");
+  }, [toast, user.user_name]);
 
   // Escape closes the character card when no window is open.
   useEffect(() => {

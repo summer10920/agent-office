@@ -10,9 +10,10 @@ const RETRY_MAX_MS = 60_000;
 /**
  * Delivers office snapshots until the returned function is called. Uses the WebSocket at /api/state/ws and
  * polls /api/state whenever it is not delivering, so a proxy that blocks WebSockets only costs freshness.
- * An expired login shows up as a 401 on the poll. Nothing runs while the tab is hidden.
+ * An expired login shows up as a 401 on the poll. Nothing runs while the tab is hidden,
+ * unless `background` says so.
  */
-export function watchState(onSnapshot: (s: Snapshot) => void, onError: (e: unknown) => void): () => void {
+export function watchState(onSnapshot: (s: Snapshot) => void, onError: (e: unknown) => void, background: () => boolean = () => false): () => void {
   let stopped = false;
   let inflight = false;
   let ws: WebSocket | null = null;
@@ -64,7 +65,7 @@ export function watchState(onSnapshot: (s: Snapshot) => void, onError: (e: unkno
   };
 
   const tick = async () => {
-    if (stopped || document.hidden) return;
+    if (stopped || (document.hidden && !background())) return;
     const now = Date.now();
     if (ws && now - Math.max(openedAt, lastMessage) > SILENCE_MS) {
       disconnect();
@@ -75,8 +76,9 @@ export function watchState(onSnapshot: (s: Snapshot) => void, onError: (e: unkno
   };
 
   const onVisibility = () => {
-    if (document.hidden) disconnect();
-    else {
+    if (document.hidden) {
+      if (!background()) disconnect();
+    } else {
       retryAt = 0;
       void tick();
     }

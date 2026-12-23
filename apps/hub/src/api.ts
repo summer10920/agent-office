@@ -63,6 +63,8 @@ export async function handleApi(request: Request, env: Env, url: URL, bearerAgen
     return json(await office.snapshot());
   }
 
+  if (path === "/api/inbox" && method === "GET" && bearerAgent) return json(await office.inboxStatus(bearerAgent));
+
   if (!user) return err(401, "unauthorized", "please sign in");
 
   if (path === "/api/state/ws" && method === "GET") {

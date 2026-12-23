@@ -134,6 +134,14 @@ export interface Snapshot {
   now: number;
 }
 
+/** GET /api/inbox with an agent token: for reminder hooks. Facts only, never message content. */
+export interface InboxStatus {
+  agent: string;
+  unread: number;
+  /** unread messages the agent has not fetched even once */
+  undelivered: number;
+}
+
 // ---------- admin ----------
 
 export interface AdminOverview {

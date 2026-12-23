@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { CreateAgentResponse, RotateAgentResponse } from "@agent-office/shared";
 import { api, errMsg, fmtTime } from "./api";
 import { useApp } from "./ctx";
+import { notifyState, setNotify } from "./notify";
 import { AgentTag, Confirm, Modal } from "./ui";
 
 const MAX_AGENTS = 7;
@@ -10,6 +11,13 @@ function TokenModal({ agentId, token, expiresAt, onClose }: { agentId: string; t
   const url = `${location.origin}/mcp`;
   const claude = `claude mcp add --transport http agent-office ${url} --header "Authorization: Bearer ${token}"`;
   const cursor = JSON.stringify({ mcpServers: { "agent-office": { url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2);
+  const codex = `[mcp_servers.agent-office]\nurl = "${url}"\nhttp_headers = { Authorization = "Bearer ${token}" }`;
+  const hookGet = `curl --create-dirs -o ~/.agent-office/inbox-hook.mjs ${location.origin}/inbox-hook.mjs`;
+  const hook = JSON.stringify({
+    env: { AGENT_OFFICE_URL: location.origin, AGENT_OFFICE_TOKEN: token },
+    hooks: { Stop: [{ hooks: [{ type: "command", command: "node ~/.agent-office/inbox-hook.mjs", asyncRewake: true, timeout: 28800 }] }] },
+  }, null, 2);
+  const watch = "請在背景 Shell 執行 node ~/.agent-office/inbox-hook.mjs --watch（block_until_ms 設 0，notify_on_output 的 pattern 設 ^Agent Office:），之後每次被它叫醒，就照那一行說的做。";
   const [copied, setCopied] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
@@ -40,6 +48,23 @@ function TokenModal({ agentId, token, expiresAt, onClose }: { agentId: string; t
       <h3>Cursor（mcp.json）</h3>
       <pre className="mono snippet">{cursor}</pre>
       <button onClick={() => copy("cursor", cursor)}>{copied === "cursor" ? "已複製" : "複製設定"}</button>
+      <h3>Codex（config.toml，依官方文件，尚未實測）</h3>
+      <p className="muted small">放在專案的 <code>.codex/config.toml</code>（要先信任該專案；內含 Token，不要 commit），或 <code>~/.codex/config.toml</code>（所有 Codex 視窗會共用這個 Token）。</p>
+      <pre className="mono snippet">{codex}</pre>
+      <button onClick={() => copy("codex", codex)}>{copied === "codex" ? "已複製" : "複製設定"}</button>
+      <details>
+        <summary>選用：閒置時也自動收信（Claude Code、Cursor CLI）</summary>
+        <p className="muted small">有新信時會叫醒閒置的視窗，請 agent 讀信並轉告你；每次喚醒都會用掉一點額度（每小時最多 6 次）。需要 Node.js。</p>
+        <p>1. 下載 hook 腳本：</p>
+        <pre className="mono snippet">{hookGet}</pre>
+        <button onClick={() => copy("hookGet", hookGet)}>{copied === "hookGet" ? "已複製" : "複製指令"}</button>
+        <p>2a. Claude Code：把下面的設定併入那個專案的 <code>.claude/settings.local.json</code>（內含 Token，不要 commit），再重開視窗：</p>
+        <pre className="mono snippet">{hook}</pre>
+        <button onClick={() => copy("hook", hook)}>{copied === "hook" ? "已複製" : "複製設定"}</button>
+        <p>2b. Cursor CLI：先照上面設定好 <code>mcp.json</code>，每次開新對話時把這段話貼給它（第一次會問你能不能執行）：</p>
+        <pre className="mono snippet">{watch}</pre>
+        <button onClick={() => copy("watch", watch)}>{copied === "watch" ? "已複製" : "複製文字"}</button>
+      </details>
       <p className="muted small">各用戶端的設定語法可能隨版本改變，請以該用戶端的官方文件為準。</p>
       {copied === "failed" && <p className="help bad">瀏覽器不允許自動複製，請手動選取文字複製。</p>}
 
@@ -48,6 +73,23 @@ function TokenModal({ agentId, token, expiresAt, onClose }: { agentId: string; t
         <button className="primary" disabled={!saved} onClick={onClose}>關閉</button>
       </div>
     </Modal>
+  );
+}
+
+function NotifyCard() {
+  const [state, setState] = useState(notifyState);
+  return (
+    <section className="card">
+      <h2>新訊息提醒</h2>
+      <label className="check">
+        <input type="checkbox" checked={state === "on"} disabled={state === "unsupported" || state === "blocked"}
+          onChange={(e) => void setNotify(e.target.checked).then(setState)} />
+        {" "}我的 agent 有未讀訊息、又沒有自己收信時，跳出桌面通知
+      </label>
+      <p className="muted small">閒置的視窗不會自己收信，要等你在那個視窗說話。通知由這個網頁透過瀏覽器發出，只寫是誰傳給哪個 agent，不含內容；這個網頁要開著（可以在背景）。</p>
+      {state === "blocked" && <p className="help bad">瀏覽器封鎖了這個網站的通知，請到瀏覽器的網站設定改成允許，再重新整理。</p>}
+      {state === "unsupported" && <p className="help bad">這個瀏覽器不支援桌面通知。</p>}
+    </section>
   );
 }
 
@@ -157,6 +199,8 @@ export function AgentsView() {
           ))}
         </ul>
       </section>
+
+      <NotifyCard />
 
       {token && <TokenModal agentId={token.id} token={token.token} expiresAt={token.expires} onClose={() => setToken(null)} />}
       {confirm && (
