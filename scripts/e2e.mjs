@@ -54,15 +54,18 @@ function fakeGoogle() {
   return new Promise((r) => server.listen(GOOGLE_PORT, "127.0.0.1", () => r(server)));
 }
 
-// ---------- fake GitHub (Contents + Commits API, enough for the hub) ----------
+// ---------- fake GitHub (Contents, Commits, Git refs and Pulls API, enough for the hub) ----------
 function fakeGithub() {
-  const commits = []; // { sha, files: Map<path, content>, touched: Set<path> }
-  let head = new Map();
+  const commits = []; // { sha, branch, files: Map<path, content>, touched: Set<path> }
+  const heads = new Map([["main", new Map()]]); // branch -> files
+  const tips = new Map([["main", "0".repeat(40)]]); // branch -> newest commit sha
+  const pulls = []; // { number, head, base, title, state, html_url }
   const blobSha = (c) => createHash("sha1").update(c).digest("hex");
-  const state = { requests: [], auth: new Set(), writing: 0, conflicts: 0, fail: null };
-  const newCommit = (touched) => {
+  const state = { requests: [], auth: new Set(), writing: 0, conflicts: 0, fail: null, denyPulls: false };
+  const newCommit = (branch, touched) => {
     const sha = createHash("sha1").update(`${commits.length}:${Math.random()}`).digest("hex");
-    commits.push({ sha, files: new Map(head), touched: new Set(touched) });
+    commits.push({ sha, branch, files: new Map(heads.get(branch)), touched: new Set(touched) });
+    tips.set(branch, sha);
     return sha;
   };
   const dirEntries = (files, dir) => {
@@ -84,18 +87,41 @@ function fakeGithub() {
     req.on("data", (d) => (raw += d));
     req.on("end", () => {
       const send = (status, obj) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
-      const m = /^\/repos\/team\/skills\/(contents\/(.+)|commits)$/.exec(url.pathname);
+      const m = /^\/repos\/team\/skills(?:\/(contents\/(.+)|commits|pulls|git\/refs|git\/ref\/heads\/(.+)))?$/.exec(url.pathname);
       state.requests.push(`${req.method} ${url.pathname}`);
       if (state.fail) { res.writeHead(state.fail.status, state.fail.headers); return res.end(JSON.stringify({ message: state.fail.message })); }
       if (!m) return send(404, { message: "not found" });
+      const json = JSON.parse(raw || "{}");
+      if (!m[1]) return send(200, { default_branch: "main" });
+      if (m[3]) return tips.has(m[3]) ? send(200, { ref: `refs/heads/${m[3]}`, object: { sha: tips.get(m[3]) } }) : send(404, { message: "Not Found" });
+      if (m[1] === "git/refs") {
+        const branch = json.ref.replace("refs/heads/", "");
+        const from = [...tips].find(([, sha]) => sha === json.sha)?.[0];
+        if (tips.has(branch) || !from) return send(422, { message: "Reference already exists" });
+        heads.set(branch, new Map(heads.get(from)));
+        tips.set(branch, json.sha);
+        return send(201, { ref: json.ref });
+      }
+      if (m[1] === "pulls") {
+        if (state.denyPulls) return send(403, { message: "Resource not accessible by personal access token" });
+        if (req.method === "GET") {
+          const [head, base] = [url.searchParams.get("head"), url.searchParams.get("base")];
+          return send(200, pulls.filter((p) => p.state === "open" && `team:${p.head}` === head && p.base === base));
+        }
+        if (tips.get(json.head) === tips.get(json.base)) return send(422, { message: "Validation Failed", errors: [{ message: `No commits between ${json.base} and ${json.head}` }] });
+        const pr = { number: pulls.length + 1, state: "open", ...json, html_url: `https://github.test/team/skills/pull/${pulls.length + 1}` };
+        pulls.push(pr);
+        return send(201, pr);
+      }
       if (m[1] === "commits") {
         const path = url.searchParams.get("path") ?? "";
-        const last = [...commits].reverse().find((c) => [...c.touched].some((t) => t.startsWith(path + "/") || t === path));
+        const branch = url.searchParams.get("sha") ?? "main";
+        const last = [...commits].reverse().find((c) => c.branch === branch && [...c.touched].some((t) => t.startsWith(path + "/") || t === path));
         return send(200, last ? [{ sha: last.sha }] : []);
       }
       const path = decodeURIComponent(m[2]);
       const ref = url.searchParams.get("ref");
-      const files = ref ? commits.find((c) => c.sha === ref)?.files : head;
+      const files = ref ? (heads.get(ref) ?? commits.find((c) => c.sha === ref)?.files) : heads.get("main");
       if (!files) return send(404, { message: "no such ref" });
       if (req.method === "GET") {
         if (files.has(path)) {
@@ -105,32 +131,47 @@ function fakeGithub() {
         const entries = dirEntries(files, path);
         return entries.length ? send(200, entries) : send(404, { message: "not found" });
       }
-      const body = JSON.parse(raw || "{}");
       // Like the real one, it refuses a write while another is still running.
       if (state.writing > 0) { state.conflicts++; return send(409, { message: "conflict" }); }
       state.writing++;
-      setTimeout(() => { state.writing--; write(send, path, body); }, 10);
+      setTimeout(() => { state.writing--; write(send, path, json); }, 10);
     });
     const write = (send, path, body) => {
+      const branch = body.branch ?? "main";
+      if (!heads.has(branch)) return send(404, { message: `Branch ${branch} not found` });
+      const head = new Map(heads.get(branch));
       if (req.method === "PUT") {
         const existing = head.get(path);
         if (existing !== undefined && body.sha !== blobSha(existing)) return send(409, { message: "sha mismatch" });
         if (existing === undefined && body.sha) return send(422, { message: "unexpected sha" });
-        head = new Map(head);
         head.set(path, Buffer.from(body.content, "base64").toString("utf8"));
-        return send(200, { commit: { sha: newCommit([path]) } });
+        heads.set(branch, head);
+        return send(200, { commit: { sha: newCommit(branch, [path]) } });
       }
       if (req.method === "DELETE") {
         const existing = head.get(path);
         if (existing === undefined || body.sha !== blobSha(existing)) return send(409, { message: "sha mismatch" });
-        head = new Map(head);
         head.delete(path);
-        return send(200, { commit: { sha: newCommit([path]) } });
+        heads.set(branch, head);
+        return send(200, { commit: { sha: newCommit(branch, [path]) } });
       }
       send(405, {});
     };
   });
-  return new Promise((r) => server.listen(GITHUB_PORT, "127.0.0.1", () => r({ server, state, files: () => head, tamper: (path, content) => { head = new Map(head); head.set(path, content); } })));
+  const deleteBranch = (name) => { heads.delete(name); tips.delete(name); };
+  return new Promise((r) => server.listen(GITHUB_PORT, "127.0.0.1", () => r({
+    server, state, pulls,
+    files: (branch = "main") => heads.get(branch) ?? new Map(),
+    tamper: (path, content) => heads.set("main", new Map(heads.get("main")).set(path, content)),
+    /** Merges the way GitHub does when it is set to delete merged branches. */
+    mergeAndDeleteBranch: (pr) => {
+      pr.state = "closed";
+      heads.set(pr.base, heads.get(pr.head));
+      tips.set(pr.base, createHash("sha1").update(`merge ${pr.number}`).digest("hex"));
+      deleteBranch(pr.head);
+    },
+    deleteBranch,
+  })));
 }
 
 // ---------- web client with a cookie jar ----------
@@ -222,7 +263,7 @@ class Mcp {
 
 // ---------- server lifecycle ----------
 let server, persistDir;
-async function startServer() {
+async function startServer(extra = {}) {
   persistDir ??= mkdtempSync(join(tmpdir(), "ao-e2e-"));
   const vars = {
     SESSION_SECRET: "e2e-session-secret-0123456789abcdef",
@@ -236,6 +277,8 @@ async function startServer() {
     GITHUB_TOKEN: "fake-github-token",
     GITHUB_REPO: "team/skills",
     GITHUB_API_BASE: `http://127.0.0.1:${GITHUB_PORT}`,
+    GITHUB_BRANCH: "", // same as unset, and wins over a developer's own .dev.vars
+    ...extra,
   };
   const args = ["wrangler", "dev", "--config", "apps/hub/wrangler.jsonc", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", persistDir];
   for (const [k, v] of Object.entries(vars)) args.push("--var", `${k}:${v}`);
@@ -251,7 +294,7 @@ async function startServer() {
   throw new Error("wrangler dev did not start in 60s");
 }
 /** Kills the hub and starts it again on the same storage, like an eviction or a deploy: memory is lost, SQLite is not. */
-async function restartServer() {
+async function restartServer(extra) {
   const old = server;
   const exited = new Promise((r) => old.once("exit", r));
   process.kill(-old.pid, "SIGTERM");
@@ -260,7 +303,7 @@ async function restartServer() {
     try { await fetch(`${BASE}/health`); } catch { break; }
     await sleep(100);
   }
-  await startServer();
+  await startServer(extra);
 }
 function stopServer() {
   if (server?.pid) { try { process.kill(-server.pid, "SIGTERM"); } catch {} }
@@ -537,6 +580,7 @@ async function scenarios(github) {
     check("publish creates an unreviewed skill", pub.data.created === true && pub.data.status === "unreviewed" && pub.data.has_scripts === true && !!pub.data.sha, pub.data);
     const sha1 = pub.data.sha;
     check("files and .meta.json land under skills-pool/<id>/ in GitHub", [...github.files().keys()].sort().join() === "skills-pool/orders-client/.meta.json,skills-pool/orders-client/SKILL.md,skills-pool/orders-client/examples/get-orders.ts", [...github.files().keys()]);
+    check("without GITHUB_BRANCH no branch or pull request is touched", pub.data.pull_request === undefined && !github.state.requests.some((r) => /\/(pulls|git\/)/.test(r)), pub.data);
     check("the hub authenticates to GitHub with its token", github.state.auth.has("Bearer fake-github-token"));
     const meta = JSON.parse(github.files().get("skills-pool/orders-client/.meta.json"));
     check("meta records contributor, agent and time", meta.owner.user === "loki" && meta.created.agent === "loki#1" && !!meta.created.at && meta.status === "unreviewed", meta);
@@ -694,6 +738,50 @@ async function scenarios(github) {
     await a.init();
     await m.init();
     check("acked and revoked messages stay gone after another restart", (await a.call("poll_inbox", {})).data.messages.length === 0);
+  }
+
+  section("skill shelf on its own branch with a pull request");
+  {
+    await restartServer({ GITHUB_BRANCH: "skills" });
+    await a.init();
+    await m.init();
+    const files = (text) => [{ path: "SKILL.md", content: SKILL_MD("branch-skill", text) }];
+    const path = "skills-pool/branch-skill/SKILL.md";
+    const onMain = [...github.files().keys()].length;
+    const pub = await a.call("publish_skill", { skill_id: "branch-skill", files: files("v1") });
+    check("the branch is created and the skill lands there, not on main", pub.data.created === true && github.files("skills").has(path) && github.files().size === onMain, pub.data);
+    const pr = github.pulls[0];
+    check("a pull request into main is opened and returned", github.pulls.length === 1 && pr.head === "skills" && pr.base === "main" && pub.data.pull_request === pr.html_url, [github.pulls, pub.data]);
+    const got = await m.call("search_and_fetch_skill", { skill_id: "branch-skill" });
+    check("the skill can be fetched before the pull request is merged", got.data.sha === pub.data.sha && got.data.files?.[0].content.includes("v1"), got.data);
+    check("skills that were on main before are still served", !(await m.call("search_and_fetch_skill", { skill_id: "long-desc" })).isError);
+    const upd = await a.call("publish_skill", { skill_id: "branch-skill", files: files("v2") });
+    check("later changes reuse the open pull request", github.pulls.length === 1 && upd.data.pull_request === pr.html_url, github.pulls);
+
+    github.mergeAndDeleteBranch(pr);
+    const merged = await m.call("search_and_fetch_skill", { skill_id: "branch-skill" });
+    check("the skill is still served after the branch was merged and deleted", merged.data.sha === upd.data.sha && merged.data.files?.[0].content.includes("v2"), merged.data);
+    const again = await a.call("publish_skill", { skill_id: "branch-skill", files: files("v3") });
+    check("the next change recreates the branch and opens a new pull request", github.files("skills").get(path)?.includes("v3") && github.files().get(path).includes("v2") && github.pulls.length === 2 && again.data.pull_request === github.pulls[1].html_url, again.data);
+
+    github.pulls[1].state = "closed";
+    github.state.denyPulls = true;
+    const noPr = await a.call("publish_skill", { skill_id: "branch-skill", files: files("v4") });
+    github.state.denyPulls = false;
+    const audit = (await admin.api("/api/admin/overview")).json;
+    check("a token without pull request permission still publishes, and the failure is audited", !!noPr.data.sha && !noPr.data.pull_request && JSON.stringify(audit).includes("skill_pr_failed"), noPr.data);
+    const del = await a.call("delete_skill", { skill_id: "branch-skill" });
+    check("a delete removes it from the branch and waits in a pull request for main", del.data.deleted === true && !github.files("skills").has(path) && github.files().has(path) && github.pulls.filter((p) => p.state === "open").length === 1 && del.data.pull_request === github.pulls.at(-1).html_url, del.data);
+
+    github.mergeAndDeleteBranch(github.pulls.at(-1));
+    github.state.denyPulls = true;
+    await a.call("publish_skill", { skill_id: "never-merged", files: files("v1") });
+    github.state.denyPulls = false;
+    github.deleteBranch("skills");
+    const opened = github.pulls.length;
+    const gone = await a.call("delete_skill", { skill_id: "never-merged" });
+    const failures = (await admin.api("/api/admin/overview")).json.audit.filter((x) => x.type === "skill_pr_failed").length;
+    check("with nothing to merge no pull request is opened and nothing is audited", gone.data.deleted === true && !gone.data.pull_request && github.pulls.length === opened && failures === 2, [gone.data, failures]);
   }
 
   section("removing someone from the allowlist");

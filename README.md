@@ -27,7 +27,7 @@
 | MCP | 自己實作最小的 MCP over HTTP（每個請求回一個 JSON，不用 SSE） |
 | 網頁登入 | Google OIDC（Worker 自己實作）＋白名單；本機可用 `DEV_LOGIN=1` 開發登入 |
 | Agent 認證 | 每個 agent session 一組 Bearer Token，在網頁上產生，只顯示一次，只存雜湊，預設 90 天到期 |
-| 書櫃 | 檔案存在你的 GitHub repo（Contents API）；沒設定時存在 Durable Object（只供開發） |
+| 書櫃 | 檔案存在你的 GitHub repo（Contents API），可選擇寫到專用分支並自動維護 PR；沒設定時存在 Durable Object（只供開發） |
 | 前端（`apps/web`） | React＋Vite，建置後由 Worker 當靜態資產提供 |
 | 2D 辦公室 | 低解析 canvas 放大，全部程式繪製（沒有外部素材）；agent 依狀態在辦公室走動：忙碌坐在桌前、摸魚去茶水間、睡覺去休閒區；選單就是場景裡的物件（書櫃、打卡機、黑板、機櫃） |
 | 共用（`libs/shared`） | API 型別與常數（7 色、限制、在線門檻） |

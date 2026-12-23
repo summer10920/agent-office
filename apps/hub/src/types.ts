@@ -21,6 +21,8 @@ export interface Env {
   GITHUB_TOKEN?: string;
   /** "owner/repo" */
   GITHUB_REPO?: string;
+  /** Commit skills to this branch and keep a pull request into the default branch open. Unset or empty: write to the default branch. */
+  GITHUB_BRANCH?: string;
   GITHUB_API_BASE?: string;
 
   /** Optional override of LIMITS.visibilityMs (used by the e2e test). */

@@ -11,13 +11,38 @@
 - 一個 GitHub 帳號與一個放技能書的 repo
 - 本機已照 [02](02-安裝與本機開發.md) 安裝好，且 `pnpm typecheck`、`pnpm e2e` 通過
 
-## 1. 建立技能書 repo（GitHub）
+## 1. 準備放技能書的 GitHub repo
+
+兩種放法：
+
+- **放在這個專案的 repo（目前選擇）**：Hub 把技能書寫到 `skills` 分支，並維持一個 `skills` → `main` 的 PR，由你決定何時合併。
+- **獨立的 repo**：Hub 直接寫到預設分支。Token 外洩時只影響技能書，碰不到 Hub 原始碼。
+
+### 1a. 放在這個專案的 repo
+
+1. 確認 `main` 上已經有 `.nxignore`（排除 `skills-pool/`）。沒有它的話，技能書夾帶的 `project.json` 會被 Nx 認成專案，跑 Nx 指令時可能執行到裡面的內容。
+2. **先保護 `main`**：repo → Settings → Rules（或 Branches），規定只能透過 PR 修改，而且不要讓 Token 所屬的帳號繞過。
+   GitHub 的 Contents 寫入權限是整個 repo，無法只限一個資料夾，所以這一步決定了 Token 外洩時原始碼會不會被改。
+   規則只套用到 `main`，不要涵蓋 `skills`，否則 Hub 寫不進去。PR 的作者是 Token 所屬的帳號，GitHub 不讓作者核准自己的 PR；只有你一個人時，必要核准數請設 0。
+   副作用：你自己也不能再直接 push 到 `main`，要改走 PR。想保留直接 push，就改用另一個 GitHub 帳號（只給 Write 權限）建 Token，並只讓你自己的帳號繞過規則。
+3. 在 Settings → General 只留 **Allow merge commits**，關掉 squash 與 rebase。Hub 用 commit sha 鎖定每個技能書的版本，squash 會讓原本的 commit 不在 `main` 的歷史裡；`skills` 分支若沒跟著刪掉，下一個 PR 也容易衝突。`main` 的規則也不要開 Require linear history，它會擋掉 merge commit。
+4. 照 1b 第 3 步建 Token，只選這個 repo，權限給 **Contents: Read and write** 與 **Pull requests: Read and write**。
+5. 部署時多設一個變數 `GITHUB_BRANCH`，值為 `skills`。分支不用先建，Hub 第一次寫入時會從 `main` 建立；合併後被刪掉也會自動重建。
+
+運作方式：
+
+- 上架後立刻能在書櫃使用，不用等 PR 合併；書櫃讀的是 Hub 最後寫入的版本，合併 PR 不等於「已審核」。
+- 從書櫃刪除或下架會先反映在 `skills` 分支，`main` 上的檔案要等 PR 合併才消失。關掉 PR 不合併，也不會把技能書從書櫃下架。
+- PR 開不起來時（例如 Token 沒有 Pull requests 權限），上架與刪除仍會成功，並在管理頁的稽核紀錄留下 `skill_pr_failed`。修好後，下一次上架或刪除會補開 PR，之前累積的異動都在裡面。
+- PR 還沒合併時不要手動刪掉 `skills` 分支：Hub 會從 `main` 重建，還沒合併的技能書就不在新分支與新 PR 裡，要重新上架才會回來。
+
+### 1b. 獨立的 repo
 
 1. 建一個新的 repo，例如 `你的帳號/agent-office-skills`。設計上技能書是**公開**的，建議設成 public，且裡面不要放任何機密。
 2. 先放一個 `README.md`（讓預設分支存在）。Hub 會把檔案寫到預設分支的 `skills-pool/<skill-id>/` 底下。
 3. 建 fine-grained personal access token（GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens）：
    - Repository access：**Only select repositories**，只選這一個 repo。
-   - Permissions：**Contents: Read and write**（其他都不要）。
+   - Permissions：**Contents: Read and write**（用 1b 時其他都不要）。
    - 設定到期日（1 到 366 天，也可以不設期限，但組織可能禁止），並記得到期前更換。超過一年沒用的 token 會被 GitHub 自動移除。
    - repo 屬於組織時，組織可能要先核准這個 token；核准前它只能讀公開資源，書櫃會寫不進去。
 4. 記下 token，下面設成 `GITHUB_TOKEN`。repo 的 `owner/repo` 設成 `GITHUB_REPO`。
@@ -56,6 +81,7 @@ pnpm exec wrangler secret put GOOGLE_CLIENT_ID --config apps/hub/wrangler.jsonc
 pnpm exec wrangler secret put GOOGLE_CLIENT_SECRET --config apps/hub/wrangler.jsonc
 pnpm exec wrangler secret put GITHUB_TOKEN --config apps/hub/wrangler.jsonc
 pnpm exec wrangler secret put GITHUB_REPO --config apps/hub/wrangler.jsonc
+pnpm exec wrangler secret put GITHUB_BRANCH --config apps/hub/wrangler.jsonc
 ```
 
 | 變數 | 值 |
@@ -64,6 +90,7 @@ pnpm exec wrangler secret put GITHUB_REPO --config apps/hub/wrangler.jsonc
 | `ADMIN_EMAILS` | 站長的 Google email，多個用逗號分隔。這些人永遠在白名單內，也是站長 |
 | `GOOGLE_CLIENT_ID`／`GOOGLE_CLIENT_SECRET` | 第 2 步的值 |
 | `GITHUB_TOKEN`／`GITHUB_REPO` | 第 1 步的 token 與 `owner/repo` |
+| `GITHUB_BRANCH` | 用 1a 時設 `skills`；用 1b 時跳過這個指令 |
 
 產生隨機字串的方式之一：
 
@@ -120,7 +147,7 @@ pnpm deploy:prod
      -H "Authorization: Bearer <TOKEN>" -H "Content-Type: application/json" \
      -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
    ```
-5. 請 agent 上架一個 skill，確認 GitHub repo 的 `skills-pool/` 底下出現檔案。
+5. 請 agent 上架一個 skill，確認 GitHub repo 的 `skills-pool/` 底下出現檔案（用 1a 時在 `skills` 分支，並且多了一個 PR）。
 6. 用未在白名單的 Google 帳號登入，應只看到「尚未受邀」。
 7. 銷毀剛才的 Token，確認原本的 session 下一次呼叫收到 `401 token_revoked`。
 
@@ -142,7 +169,7 @@ pnpm deploy:prod
   - 長輪詢（`poll_inbox` 最多等 25 秒）的每次呼叫都算請求。
   - 開著桌面通知的背景分頁會維持連線；自動喚醒每 30 秒問一次（Claude Code 每輪對話後最多 8 小時，約 960 次請求；Cursor CLI 每次啟動最多 12 小時，約 1,440 次）。兩者都會讓 DO 留在記憶體。
   - 每則訊息的新增、送達與刪除各會寫入 SQLite，連同索引約 5–6 列（估算）。
-- **GitHub 額度**（2026-12-23 查）：每個 token 每小時 5,000 次請求；會產生內容的請求每分鐘 80 次、每小時 500 次。上架一次的寫入數是檔案數加 1（最多 13 次），所以一小時約可上架 38 次滿檔的 skill。寫入一次只跑一個，同時上架會排隊。
+- **GitHub 額度**（2026-12-23 查）：每個 token 每小時 5,000 次請求；會產生內容的請求每分鐘 80 次、每小時 500 次。上架一次的寫入數是檔案數加 1（最多 13 次；用 1a 時，開 PR 或重建分支會再多 1 到 2 次），所以一小時約可上架 38 次滿檔的 skill。寫入一次只跑一個，同時上架會排隊。
 - **書櫃錯誤訊息**：`github_token_rejected` 是 token 過期或權限不足，要換 PAT；`github_rate_limited` 是額度用完，過一陣子再試；`github_unreachable` 是連不上 GitHub。
 - **直接改技能書 repo 沒有效果**：書櫃只提供最後一次由 Hub 上架的版本；要更新請用 `publish_skill`。
 - **離職交接**：把人移出白名單會立即撤銷他所有 Token；他貢獻的 skill 仍在，目前只有站長能下架，沒有「轉交」機制。
@@ -150,9 +177,9 @@ pnpm deploy:prod
 
 ## 10. 部署清單
 
-- [ ] GitHub repo 與 fine-grained PAT（只限該 repo、Contents 讀寫）
+- [ ] GitHub repo 與 fine-grained PAT（只限該 repo、Contents 讀寫；用 1a 時再加 Pull requests 讀寫，並先保護 `main`）
 - [ ] Google OAuth client，重新導向 URI 正確
-- [ ] 六個 secrets 都設好，且**沒有** `DEV_LOGIN`
+- [ ] 六個 secrets 都設好（用 1a 時再加 `GITHUB_BRANCH`），且**沒有** `DEV_LOGIN`
 - [ ] `pnpm deploy:dry` 成功
 - [ ] `pnpm deploy:prod` 成功
 - [ ] 網域綁定、Google 重新導向 URI 對齊

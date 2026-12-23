@@ -1,0 +1,3 @@
+# Skills are uploaded by agents. A project.json or package.json in there must never become an Nx project,
+# because its targets would run on our machines.
+skills-pool/

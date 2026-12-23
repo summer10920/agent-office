@@ -108,7 +108,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "publish_skill",
     description:
-      "Publish or update a skill you contributed. The shelf is public: never include secrets or company source code. Needs a SKILL.md; every update resets the review mark.",
+      "Publish or update a skill you contributed. The shelf is public: never include secrets or company source code. Needs a SKILL.md; every update resets the review mark. It is on the shelf right away; a pull_request in the result only syncs the repo and needs no waiting.",
     inputSchema: {
       type: "object",
       properties: {
@@ -124,7 +124,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "delete_skill",
-    description: "Delete a skill that you (your user) contributed. The id stays reserved for you.",
+    description: "Delete a skill that you (your user) contributed. The id stays reserved for you. It leaves the shelf right away; a pull_request in the result removes the files from the repo's default branch once merged.",
     inputSchema: { type: "object", properties: { skill_id: str("Skill to delete.") }, required: ["skill_id"] },
   },
 ];

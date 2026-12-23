@@ -70,7 +70,7 @@ export class Office extends DurableObject<Env> {
     this.registry = new Registry(sql);
     const store: SkillStore =
       env.GITHUB_TOKEN && env.GITHUB_REPO
-        ? new GitHubStore({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPO, apiBase: env.GITHUB_API_BASE })
+        ? new GitHubStore({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPO, branch: env.GITHUB_BRANCH?.trim() || undefined, apiBase: env.GITHUB_API_BASE })
         : new DevSkillStore(sql);
     this.skills = new SkillService(sql, store, (actor, type, detail) => this.registry.audit(actor, type, detail));
     this.inboxes = new InboxStore(sql);

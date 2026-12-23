@@ -32,7 +32,7 @@
 
 ## 狀態（2026-12-23）
 
-全部階段完成並多輪迭代：`pnpm typecheck` 通過、`pnpm e2e` 163 項通過，並用 `pnpm demo:all` 在瀏覽器看過會走動的 2D 辦公室。
+全部階段完成並多輪迭代：`pnpm typecheck` 通過、`pnpm e2e` 174 項通過，並用 `pnpm demo:all` 在瀏覽器看過會走動的 2D 辦公室。
 2D 迭代後的現況：四張 6 人共用大桌（24 座位）、左上靠牆機櫃、電梯＋打卡機、右下 L 形沙發休閒區（睡覺都去這裡）、
 16:9 電視播格鬥畫面、右上角黑板是團隊入口；選單全在場景內（沒有招牌，hover 才顯示標籤）。書櫃視窗是背包格子加第二個詳情視窗。
 
@@ -45,6 +45,7 @@
 - 新訊息提醒：網頁桌面通知（`apps/web/src/notify.ts`），以及叫醒閒置 Claude Code 視窗的 hook（`apps/web/public/inbox-hook.mjs`，端點 `GET /api/inbox`）。
 - 未讀訊息存進 SQLite（`apps/hub/src/inbox.ts`）：Hub 重啟或 DO 被回收後仍在；過期訊息不再占用未讀數與信箱上限。
 - 書櫃：上架與刪除改成排隊執行（GitHub 不接受並行寫入，也避免兩人同時搶到同一個 id）；下載固定給 Hub 最後上架的版本；「已審核」只算在被審的那一版；GitHub token 失效與額度用完分成不同錯誤。
+- 書櫃可寫到專用分支（`GITHUB_BRANCH`，預計用這個 repo 的 `skills` 分支）並自動維護一個回 `main` 的 PR；`.nxignore` 排除 `skills-pool/`，避免上傳的 `project.json` 變成 Nx 專案。只用假 GitHub 驗過。
 - 部署指令改名為 `pnpm deploy:prod`：`pnpm deploy` 是 pnpm 內建指令，會蓋過同名腳本。
 
 ## 下一步（睡醒後從這裡開始）

@@ -14,6 +14,8 @@ export interface SkillStore {
   put(skillId: string, files: SkillFile[], message: string): Promise<string>;
   get(skillId: string, sha?: string): Promise<{ files: SkillFile[]; sha: string } | null>;
   remove(skillId: string, message: string): Promise<void>;
+  /** Keeps a pull request open for the stored changes; resolves to its URL, or null when there is none. */
+  syncPull?(): Promise<string | null>;
 }
 
 export class SkillError extends Error {
@@ -181,6 +183,16 @@ export class SkillService {
     return run;
   }
 
+  /** The change is already stored, so a pull request that cannot be opened is audited instead of failing the call. */
+  private async syncPull(skillId: string): Promise<string | undefined> {
+    try {
+      return (await this.store.syncPull?.()) ?? undefined;
+    } catch (e) {
+      this.audit("hub", "skill_pr_failed", { skill: skillId, error: e instanceof Error ? e.message : String(e) });
+      return undefined;
+    }
+  }
+
   private all<T>(q: string, ...b: unknown[]): T[] {
     return this.sql.exec(q, ...b).toArray() as unknown as T[];
   }
@@ -265,7 +277,8 @@ export class SkillService {
       );
     }
     this.audit(userName, created ? "skill_publish" : "skill_update", { skill: v.skillId, agent: agentId, sha });
-    return { skill_id: v.skillId, sha, created, status: "unreviewed" as const, has_scripts: v.hasScripts };
+    const pull_request = await this.syncPull(v.skillId);
+    return { skill_id: v.skillId, sha, created, status: "unreviewed" as const, has_scripts: v.hasScripts, pull_request };
   }
 
   /** Without a sha this is the version the hub published last, even if the repo was changed some other way since. */
@@ -300,7 +313,8 @@ export class SkillService {
     // Tombstone: the id stays reserved for the original contributor.
     this.run("UPDATE skills SET deleted_at = ?, current_sha = NULL WHERE id = ?", Date.now(), skillId);
     this.audit(actor.user, byOwner ? "skill_delete" : "skill_takedown", { skill: skillId, owner: r.owner_user, agent: agentId ?? null });
-    return { skill_id: skillId, deleted: true, id_reserved_for: r.owner_user };
+    const pull_request = await this.syncPull(skillId);
+    return { skill_id: skillId, deleted: true, id_reserved_for: r.owner_user, pull_request };
   }
 
   markReviewed(adminUser: string, skillId: string) {
