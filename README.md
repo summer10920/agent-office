@@ -124,11 +124,11 @@ http_headers = { Authorization = "Bearer <TOKEN>" }
 | `pnpm typecheck` | 檢查所有專案的型別 |
 | `pnpm e2e` | 端對端測試：自動啟動本機 Worker、假的 Google 與假的 GitHub，不需要 `.dev.vars` |
 | `pnpm dev:demo`／`demo`／`open:2d` | 看會動的辦公室（見上） |
-| `pnpm deploy:dry`／`deploy` | 只打包檢查／部署到你的 Cloudflare（見部署文件） |
+| `pnpm deploy:dry`／`deploy:prod` | 只打包檢查／部署到你的 Cloudflare（見部署文件） |
 
 ## 部署到 Cloudflare（尚未做）
 
-專案從未部署過。完整步驟（Google OAuth、GitHub PAT、Secrets、網域、`pnpm deploy`、驗證與回復）見 [docs/03-部署到-Cloudflare.md](docs/03-部署到-Cloudflare.md)。
+專案從未部署過。完整步驟（Google OAuth、GitHub PAT、Secrets、網域、`pnpm deploy:prod`、驗證與回復）見 [docs/03-部署到-Cloudflare.md](docs/03-部署到-Cloudflare.md)。
 `pnpm deploy:dry` 只打包檢查，不會上傳。
 
 ## 目錄

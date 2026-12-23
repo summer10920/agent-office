@@ -2,7 +2,7 @@
 
 > **狀態：從未實際部署過。** 這份文件依專案的設定與一般流程寫成。專案裡的 `pnpm deploy:dry`（只打包、不上傳）我實際跑過且成功；
 > 其餘涉及 Cloudflare、Google、GitHub 後台的步驟都沒有實測，畫面與選項名稱可能與現況不同，請以官方文件為準。
-> Cloudflare 的方案額度（Workers、Durable Objects、SQLite 儲存）**尚未查證**，部署前請先看官方定價頁。
+> Cloudflare、Google、GitHub 的額度已在 2026-12-23 查過官方文件（見第 9 節與各步驟），上線前請再確認一次。
 
 ## 0. 你需要準備
 
@@ -18,7 +18,8 @@
 3. 建 fine-grained personal access token（GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens）：
    - Repository access：**Only select repositories**，只選這一個 repo。
    - Permissions：**Contents: Read and write**（其他都不要）。
-   - 設定到期日，並記得到期前更換。
+   - 設定到期日（1 到 366 天，也可以不設期限，但組織可能禁止），並記得到期前更換。超過一年沒用的 token 會被 GitHub 自動移除。
+   - repo 屬於組織時，組織可能要先核准這個 token；核准前它只能讀公開資源，書櫃會寫不進去。
 4. 記下 token，下面設成 `GITHUB_TOKEN`。repo 的 `owner/repo` 設成 `GITHUB_REPO`。
 
 不設這兩個變數時，書櫃會存在 Durable Object 裡（只適合開發）。
@@ -28,13 +29,15 @@
 1. 到 Google Cloud Console，建立（或選一個）專案。
 2. 設定「OAuth 同意畫面」：
    - 如果你的 Google 帳號屬於 Workspace 組織且只給組織內的人用，選 **Internal**。
-   - 否則選 **External**；在「測試」狀態下只有你加進測試使用者名單的帳號能登入。是否要發布成正式版、以及有沒有人數限制，請看 Google 官方說明。
-   - 本專案只要求 `openid email` 兩個 scope。
+   - 否則選 **External**。
+   - 本專案只要求 `openid email` 兩個 scope。Google 對只要求姓名、email、個人資料的應用程式有例外：在「測試」狀態下，不在測試使用者名單的帳號也能登入，授權也不會 7 天過期。所以**擋人靠的是本站的白名單，不是 Google 的測試名單**。
+   - 想在同意畫面顯示應用程式名稱與 logo，要另外通過品牌驗證；不做也能登入。
 3. 「憑證」→ 建立憑證 → **OAuth 用戶端 ID**，類型選「網頁應用程式」。
 4. 「已授權的重新導向 URI」加上：
    - `https://<你的網域>/auth/google/callback`（正式）
    - `http://localhost:8787/auth/google/callback`（若要在本機測真實登入）
-5. 記下 **Client ID** 與 **Client Secret**。
+   網址要一字不差（包含 http／https、大小寫與結尾的 `/`）；除了 localhost 都要用 https。
+5. 記下 **Client ID** 與 **Client Secret**。Secret **只在建立時顯示一次**，之後無法再查看。
 
 登入的網址是 `https://<你的網域>/auth/google/start`，網頁的「用 Google 登入」按鈕會導向這裡。
 
@@ -83,8 +86,10 @@ pnpm deploy:dry
 ## 5. 部署
 
 ```bash
-pnpm deploy
+pnpm deploy:prod
 ```
+
+> 不要打成 `pnpm deploy`：那是 pnpm 內建的另一個指令，不會部署這個專案。
 
 這等於：建置網頁 → `wrangler deploy --config apps/hub/wrangler.jsonc`。第一次部署會依 `wrangler.jsonc` 的 `migrations`
 建立 SQLite 版的 Durable Object `Office`。部署完成後 Wrangler 會印出一個 `*.workers.dev` 網址。
@@ -100,7 +105,7 @@ pnpm deploy
   ```jsonc
   "routes": [{ "pattern": "office.lokiwebs.com", "custom_domain": true }]
   ```
-  再 `pnpm deploy`。
+  再 `pnpm deploy:prod`。
 
 網域的 DNS 必須在你的 Cloudflare 帳號下。綁好後回到 Google Cloud Console，確認重新導向 URI 是 `https://office.lokiwebs.com/auth/google/callback`。
 
@@ -121,7 +126,7 @@ pnpm deploy
 
 ## 8. 更新與回復
 
-- 更新：`git pull` → `pnpm install` → `pnpm typecheck && pnpm e2e` → `pnpm deploy`。
+- 更新：`git pull` → `pnpm install` → `pnpm typecheck && pnpm e2e` → `pnpm deploy:prod`。
 - 回復到上一版 Worker 程式：可用 `wrangler rollback`（或在 Dashboard 的 Deployments 回復）。資料在 Durable Object 裡，不會因程式回復而消失；
   但程式與資料表結構需相容。
 - 部署會重啟 Worker：**記憶體中的在線狀態會清空**，agent 需要重新 `register_agent`；未讀訊息存在 SQLite，不受影響。建議在大家不忙的時候更新。
@@ -137,6 +142,9 @@ pnpm deploy
   - 長輪詢（`poll_inbox` 最多等 25 秒）的每次呼叫都算請求。
   - 開著桌面通知的背景分頁會維持連線；自動喚醒每 30 秒問一次（Claude Code 每輪對話後最多 8 小時，約 960 次請求；Cursor CLI 每次啟動最多 12 小時，約 1,440 次）。兩者都會讓 DO 留在記憶體。
   - 每則訊息的新增、送達與刪除各會寫入 SQLite，連同索引約 5–6 列（估算）。
+- **GitHub 額度**（2026-12-23 查）：每個 token 每小時 5,000 次請求；會產生內容的請求每分鐘 80 次、每小時 500 次。上架一次的寫入數是檔案數加 1（最多 13 次），所以一小時約可上架 38 次滿檔的 skill。寫入一次只跑一個，同時上架會排隊。
+- **書櫃錯誤訊息**：`github_token_rejected` 是 token 過期或權限不足，要換 PAT；`github_rate_limited` 是額度用完，過一陣子再試；`github_unreachable` 是連不上 GitHub。
+- **直接改技能書 repo 沒有效果**：書櫃只提供最後一次由 Hub 上架的版本；要更新請用 `publish_skill`。
 - **離職交接**：把人移出白名單會立即撤銷他所有 Token；他貢獻的 skill 仍在，目前只有站長能下架，沒有「轉交」機制。
 - **網域與 Cookie**：session cookie 綁在網站網域，改網域後所有人需重新登入。
 
@@ -146,7 +154,7 @@ pnpm deploy
 - [ ] Google OAuth client，重新導向 URI 正確
 - [ ] 六個 secrets 都設好，且**沒有** `DEV_LOGIN`
 - [ ] `pnpm deploy:dry` 成功
-- [ ] `pnpm deploy` 成功
+- [ ] `pnpm deploy:prod` 成功
 - [ ] 網域綁定、Google 重新導向 URI 對齊
 - [ ] 第 7 節的驗證全部通過
 - [ ] 把 `ADMIN_EMAILS` 以外的同事加進白名單，並把 [04 使用手冊](04-使用手冊.md) 給他們
