@@ -11,12 +11,6 @@
       "dependsOn": [{ "projects": ["web"], "target": "build" }],
       "options": { "command": "wrangler dev --port 8787", "cwd": "apps/hub" }
     },
-    "serve-demo": {
-      "executor": "nx:run-commands",
-      "continuous": true,
-      "dependsOn": [{ "projects": ["web"], "target": "build" }],
-      "options": { "command": "wrangler dev --port 8787 --var PRESENCE_SCALE:0.1", "cwd": "apps/hub" }
-    },
     "typecheck": {
       "executor": "nx:run-commands",
       "options": { "command": "tsc --noEmit -p apps/hub/tsconfig.json", "cwd": "{workspaceRoot}" }

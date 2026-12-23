@@ -11,13 +11,10 @@
   "scripts": {
     "dev:init": "node scripts/gen-dev-vars.mjs",
     "dev": "nx run-many -t serve -p hub web --parallel=2",
-    "dev:demo": "nx run-many -t serve-demo -p hub --parallel=1",
     "build": "nx run web:build",
     "typecheck": "nx run-many -t typecheck",
     "e2e": "nx run hub:e2e",
-    "demo": "node scripts/demo.mjs",
-    "demo:all": "node scripts/demo-all.mjs",
-    "open:2d": "node scripts/open-2d.mjs",
+    "demo": "node scripts/demo-all.mjs",
     "deploy:prod": "nx run web:build && wrangler deploy --config apps/hub/wrangler.jsonc",
     "deploy:dry": "nx run web:build && wrangler deploy --config apps/hub/wrangler.jsonc --dry-run --outdir dist/hub-dry-run"
   },

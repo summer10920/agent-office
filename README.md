@@ -45,15 +45,7 @@ pnpm dev        # 建置網頁，然後啟動 Worker（http://localhost:8787）�
 想直接看會動的辦公室，一個指令就夠（會建置網頁、啟動全新的暫存 Hub、跑模擬 agent 並開瀏覽器，Ctrl+C 結束）：
 
 ```bash
-pnpm demo:all
-```
-
-或是分開跑：
-
-```bash
-pnpm dev:demo   # 終端機 1：在線狀態時間縮成十分之一，幾十秒內就能看到忙碌、喝咖啡、睡覺
-pnpm demo       # 終端機 2：模擬一個小團隊的 agent 工作、聊天、上架 skill
-pnpm open:2d    # 以站長身分開啟瀏覽器
+pnpm demo
 ```
 
 ## 使用流程
@@ -123,7 +115,7 @@ http_headers = { Authorization = "Bearer <TOKEN>" }
 | `pnpm build` | 建置網頁到 `dist/apps/web` |
 | `pnpm typecheck` | 檢查所有專案的型別 |
 | `pnpm e2e` | 端對端測試：自動啟動本機 Worker、假的 Google 與假的 GitHub，不需要 `.dev.vars` |
-| `pnpm dev:demo`／`demo`／`open:2d` | 看會動的辦公室（見上） |
+| `pnpm demo` | 看會動的辦公室（見上） |
 | `pnpm deploy:dry`／`deploy:prod` | 只打包檢查／部署到你的 Cloudflare（見部署文件） |
 
 ## 部署到 Cloudflare（尚未做）
@@ -142,7 +134,7 @@ apps/hub/            Worker：src/index.ts（路由）、mcp.ts、office.ts（Du
 apps/web/            React 網頁：登入、取名、遊戲視窗（我的 agent、書櫃、團隊、管理），以及 src/office2d（2D 引擎；
                      harness.html 是只看 2D 場景的開發用頁面）
 libs/shared/         API 型別與常數（以 tsconfig paths 引用，不是獨立套件）
-scripts/             e2e.mjs、demo.mjs、demo-all.mjs、open-2d.mjs、gen-dev-vars.mjs
+scripts/             e2e.mjs、demo.mjs、demo-all.mjs、gen-dev-vars.mjs
 ```
 
 ## 還沒驗證的事（Phase 0）

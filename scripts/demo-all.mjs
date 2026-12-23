@@ -1,6 +1,6 @@
 // One command to watch a simulated team: builds the web app, starts a throwaway local hub
 // (fresh state, presence times shrunk 10x), runs fake agents against it and opens the browser.
-// Usage: pnpm demo:all   (PORT=8791 pnpm demo:all to pick another port; Ctrl+C stops everything)
+// Usage: pnpm demo   (PORT=8791 pnpm demo to pick another port; Ctrl+C stops everything)
 import { spawn, spawnSync, execFile } from "node:child_process";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,5 +1,5 @@
 // Drives a small fake team against a running local hub so the 2D office has something to show.
-// Usage:  npm run dev:demo   (shrinks presence times 10x)   then   npm run demo   in another terminal.
+// Invoked by `pnpm demo` (which also starts a throwaway hub with presence times shrunk 10x).
 // Needs DEV_LOGIN=1 and ADMIN_EMAILS=admin@example.test (what `pnpm dev:init` writes).
 const BASE = process.env.BASE ?? "http://127.0.0.1:8787";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
