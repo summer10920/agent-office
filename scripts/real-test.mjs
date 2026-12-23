@@ -2,49 +2,23 @@
 // REAL Claude Code sessions (headless `claude -p`) against it through MCP, with the tokens in an --mcp-config file.
 // Usage:  CLAUDE_BIN=/path/to/claude node scripts/real-test.mjs        (model: CLAUDE_MODEL, default haiku)
 // Tokens are written to a temp dir and never printed. Everything is deleted at the end.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { TEST_VARS, agentToken, hubReady, joinAdmin, joinMember, sleep, startHub, stopHub } from "./lib.mjs";
 
 const CLAUDE = process.env.CLAUDE_BIN ?? "claude";
 const MODEL = process.env.CLAUDE_MODEL ?? "haiku";
 const PORT = process.env.PORT ?? "8796";
 const BASE = `http://127.0.0.1:${PORT}`;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const work = mkdtempSync(join(tmpdir(), "ao-real-"));
-const state = join(work, "state");
 const results = [];
 const check = (name, ok, extra = "") => { results.push(ok); console.log(`${ok ? "  ok  " : "  FAIL"} ${name}${ok ? "" : ` ${extra}`}`); };
 
-const hub = spawn("pnpm", ["exec", "wrangler", "dev", "--config", "apps/hub/wrangler.jsonc", "--port", PORT, "--ip", "127.0.0.1", "--persist-to", state,
-  "--var", "SESSION_SECRET:real-test-secret-0123456789abcdef", "--var", "DEV_LOGIN:1", "--var", "ADMIN_EMAILS:admin@example.test"],
-  { stdio: "ignore", detached: true, env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } });
-function stop() { try { process.kill(-hub.pid, "SIGTERM"); } catch {} try { rmSync(work, { recursive: true, force: true }); } catch {} }
+const hub = startHub({ port: PORT, state: join(work, "state"), vars: TEST_VARS });
+function stop() { stopHub(hub); rmSync(work, { recursive: true, force: true }); }
 process.on("SIGINT", () => { stop(); process.exit(1); });
-
-class Web {
-  cookie = "";
-  async req(path, { method = "GET", body } = {}) {
-    const res = await fetch(`${BASE}${path}`, { method, redirect: "manual",
-      headers: { ...(this.cookie ? { cookie: this.cookie } : {}), ...(body ? { "content-type": "application/json" } : {}), ...(method !== "GET" ? { "x-ao-csrf": "1" } : {}) },
-      body: body ? JSON.stringify(body) : undefined });
-    for (const c of res.headers.getSetCookie?.() ?? []) this.cookie = c.split(";")[0];
-    const t = await res.text();
-    return { status: res.status, json: t && res.headers.get("content-type")?.includes("json") ? JSON.parse(t) : null };
-  }
-}
-
-async function provision(admin, email, user, role, duty) {
-  await admin.req("/api/admin/allowlist", { method: "POST", body: { email } });
-  const w = new Web();
-  await w.req(`/auth/dev?email=${encodeURIComponent(email)}`);
-  const ob = await w.req("/api/me/onboard", { method: "POST", body: { user_name: user, role, duty } });
-  if (ob.status !== 200) throw new Error(`onboard ${user}: ${ob.status}`);
-  const ag = await w.req("/api/agents", { method: "POST", body: {} });
-  if (ag.status !== 200 && ag.status !== 201) throw new Error(`create agent ${user}: ${ag.status}`);
-  return ag.json.token;
-}
 
 function mcpFile(name, token) {
   const f = join(work, `${name}.mcp.json`);
@@ -68,15 +42,10 @@ function session(label, cfg, prompt, { appendSystem, timeoutMs = 240_000 } = {})
 }
 
 try {
-  let up = false;
-  for (let i = 0; i < 120 && !up; i++) { try { up = (await fetch(`${BASE}/health`)).ok; } catch {} if (!up) await sleep(500); }
-  if (!up) throw new Error("hub did not start");
-
-  const admin = new Web();
-  await admin.req("/auth/dev?email=admin@example.test");
-  await admin.req("/api/me/onboard", { method: "POST", body: { user_name: "boss", role: "站長", duty: "管理" } });
-  const tokA = await provision(admin, "alice@example.test", "alice", "前端", "訂單頁");
-  const tokB = await provision(admin, "bob@example.test", "bob", "後端", "訂單 API");
+  await hubReady(BASE, hub);
+  const admin = await joinAdmin(BASE);
+  const tokA = await agentToken(await joinMember(admin, { email: "alice@example.test", user: "alice", role: "前端", duty: "訂單頁" }));
+  const tokB = await agentToken(await joinMember(admin, { email: "bob@example.test", user: "bob", role: "後端", duty: "訂單 API" }));
   const cfgA = mcpFile("alice", tokA);
   const cfgB = mcpFile("bob", tokB);
   console.log("Hub ready, two agents provisioned (alice#1, bob#1). Starting two real Claude Code sessions...\n");
@@ -119,9 +88,7 @@ try {
   const msg = /MSG=(.*)/.exec(r3.out)?.[1]?.trim() ?? "";
   check("a session following the start-of-turn rule finds the queued message", msg.includes(STAMP2), `out=${r3.out.slice(-300)}`);
 
-  // Not covered: whether an idle, interactive session polls on its own. `claude -p` runs one turn and exits, so that
-  // still has to be tried by hand with a real Cursor or Claude Code window (see docs/04).
-  console.log("   note: this only proves the transport and the start-of-turn rule; idle interactive sessions are untested.");
+  // Idle interactive sessions are covered by idle-test.mjs: `claude -p` runs one turn and exits.
 } catch (e) {
   console.error("test aborted:", e.message);
   results.push(false);

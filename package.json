@@ -14,9 +14,9 @@
     "build": "nx run web:build",
     "typecheck": "nx run-many -t typecheck",
     "e2e": "nx run hub:e2e",
-    "demo": "node scripts/demo-all.mjs",
+    "demo": "node scripts/demo.mjs",
     "deploy:prod": "nx run web:build && wrangler deploy --config apps/hub/wrangler.jsonc",
-    "deploy:dry": "nx run web:build && wrangler deploy --config apps/hub/wrangler.jsonc --dry-run --outdir dist/hub-dry-run"
+    "deploy:dry": "nx run web:build && wrangler deploy --config apps/hub/wrangler.jsonc --dry-run --outdir ../../dist/hub-dry-run"
   },
   "dependencies": {
     "react": "^19.0.0",

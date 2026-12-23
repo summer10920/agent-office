@@ -1,12 +1,13 @@
 // End-to-end test. Starts `wrangler dev` (fresh state) plus a fake Google and a fake GitHub,
 // then drives the web API and the MCP endpoint like real clients would.
-// Usage: npm run e2e   (needs no .dev.vars; it passes its own test-only settings)
+// Usage: pnpm e2e   (needs no .dev.vars; it passes its own test-only settings)
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as lib from "./lib.mjs";
 
 const PORT = 8799;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -25,7 +26,7 @@ function check(name, cond, extra) {
     console.log(`  FAIL ${name}${extra === undefined ? "" : `  -> ${JSON.stringify(extra)}`}`);
   }
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const { sleep } = lib;
 const section = (t) => console.log(`\n${t}`);
 
 // ---------- fake Google (token endpoint only) ----------
@@ -174,39 +175,9 @@ function fakeGithub() {
   })));
 }
 
-// ---------- web client with a cookie jar ----------
-class Web {
-  constructor() { this.cookies = new Map(); }
-  absorb(res) {
-    for (const c of res.headers.getSetCookie?.() ?? []) {
-      const [pair] = c.split(";");
-      const i = pair.indexOf("=");
-      const name = pair.slice(0, i), value = pair.slice(i + 1);
-      if (/Max-Age=0/i.test(c) || value === "") this.cookies.delete(name);
-      else this.cookies.set(name, value);
-    }
-  }
-  header() { return [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; "); }
-  async raw(path, { method = "GET", body, csrf = true, headers = {} } = {}) {
-    const res = await fetch(`${BASE}${path}`, {
-      method,
-      redirect: "manual",
-      headers: { ...(this.cookies.size ? { cookie: this.header() } : {}), ...(body ? { "content-type": "application/json" } : {}), ...(csrf && method !== "GET" ? { "x-ao-csrf": "1" } : {}), ...headers },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    this.absorb(res);
-    return res;
-  }
-  async api(path, opts) {
-    const res = await this.raw(path, opts);
-    const text = await res.text();
-    return { status: res.status, json: text ? JSON.parse(text) : null, location: res.headers.get("location") };
-  }
-  async devLogin(email) {
-    const res = await this.raw(`/auth/dev?email=${encodeURIComponent(email)}`);
-    return res.headers.get("location");
-  }
-}
+// ---------- clients of this test's hub ----------
+class Web extends lib.Web { constructor() { super(BASE); } }
+class Mcp extends lib.Mcp { constructor(token) { super(BASE, token); } }
 
 // ---------- a browser tab watching /api/state/ws ----------
 class Watch {
@@ -235,40 +206,12 @@ class Watch {
   }
 }
 
-// ---------- minimal MCP client ----------
-class Mcp {
-  constructor(token) { this.token = token; this.sessionId = null; this.nextId = 1; }
-  async raw(body, { session = this.sessionId, token = this.token } = {}) {
-    const res = await fetch(`${BASE}/mcp`, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(session ? { "mcp-session-id": session } : {}) },
-      body: JSON.stringify(body),
-    });
-    const text = await res.text();
-    return { status: res.status, headers: res.headers, json: text ? JSON.parse(text) : null };
-  }
-  async init() {
-    const r = await this.raw({ jsonrpc: "2.0", id: this.nextId++, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "0" } } }, { session: null });
-    this.sessionId = r.headers.get("mcp-session-id");
-    await this.raw({ jsonrpc: "2.0", method: "notifications/initialized" });
-    return r;
-  }
-  async call(name, args = {}) {
-    const r = await this.raw({ jsonrpc: "2.0", id: this.nextId++, method: "tools/call", params: { name, arguments: args } });
-    if (r.status === 401) return { unauthorized: true, status: 401, json: r.json };
-    if (r.json?.error) return { rpcError: r.json.error, status: r.status };
-    return { isError: r.json.result.isError, data: JSON.parse(r.json.result.content[0].text), status: r.status };
-  }
-}
-
 // ---------- server lifecycle ----------
 let server, persistDir;
 async function startServer(extra = {}) {
   persistDir ??= mkdtempSync(join(tmpdir(), "ao-e2e-"));
   const vars = {
-    SESSION_SECRET: "e2e-session-secret-0123456789abcdef",
-    DEV_LOGIN: "1",
-    ADMIN_EMAILS: "admin@example.test",
+    ...lib.TEST_VARS,
     VISIBILITY_MS: "2000",
     GOOGLE_CLIENT_ID: "test-client",
     GOOGLE_CLIENT_SECRET: "test-secret",
@@ -280,24 +223,14 @@ async function startServer(extra = {}) {
     GITHUB_BRANCH: "", // same as unset, and wins over a developer's own .dev.vars
     ...extra,
   };
-  const args = ["wrangler", "dev", "--config", "apps/hub/wrangler.jsonc", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", persistDir];
-  for (const [k, v] of Object.entries(vars)) args.push("--var", `${k}:${v}`);
-  server = spawn("npx", args, { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, detached: true });
-  let log = "";
-  server.stdout.on("data", (d) => (log += d));
-  server.stderr.on("data", (d) => (log += d));
-  for (let i = 0; i < 120; i++) {
-    try { if ((await fetch(`${BASE}/health`)).ok) return; } catch {}
-    await sleep(500);
-  }
-  console.error(log);
-  throw new Error("wrangler dev did not start in 60s");
+  server = lib.startHub({ port: PORT, state: persistDir, vars });
+  await lib.hubReady(BASE, server);
 }
 /** Kills the hub and starts it again on the same storage, like an eviction or a deploy: memory is lost, SQLite is not. */
 async function restartServer(extra) {
   const old = server;
   const exited = new Promise((r) => old.once("exit", r));
-  process.kill(-old.pid, "SIGTERM");
+  lib.stopHub(old);
   await exited;
   for (let i = 0; i < 100; i++) {
     try { await fetch(`${BASE}/health`); } catch { break; }
@@ -306,8 +239,8 @@ async function restartServer(extra) {
   await startServer(extra);
 }
 function stopServer() {
-  if (server?.pid) { try { process.kill(-server.pid, "SIGTERM"); } catch {} }
-  if (persistDir) { try { rmSync(persistDir, { recursive: true, force: true }); } catch {} }
+  if (server) lib.stopHub(server);
+  if (persistDir) rmSync(persistDir, { recursive: true, force: true });
 }
 
 const SKILL_MD = (name, extra = "") => `---\nname: ${name}\ndescription: How to call the orders API\n---\n# ${name}\n\nUse GET /orders.\n${extra}`;

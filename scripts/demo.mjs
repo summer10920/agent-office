@@ -1,26 +1,18 @@
-// Drives a small fake team against a running local hub so the 2D office has something to show.
-// Invoked by `pnpm demo` (which also starts a throwaway hub with presence times shrunk 10x).
-// Needs DEV_LOGIN=1 and ADMIN_EMAILS=admin@example.test (what `pnpm dev:init` writes).
-const BASE = process.env.BASE ?? "http://127.0.0.1:8787";
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// One command to watch a simulated team: builds the web app, starts a throwaway local hub (fresh state, presence
+// times shrunk 10x), runs fake agents against it and opens the browser. Ctrl+C stops everything.
+//   pnpm demo
+//   PORT=8791 pnpm demo                                    # another port
+//   BASE=http://127.0.0.1:8787 node scripts/demo.mjs       # only the agents, against a hub you already run (`pnpm dev`)
+import { execFile, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Mcp, TEST_VARS, agentToken, hubReady, joinAdmin, joinMember, sleep, startHub, stopHub } from "./lib.mjs";
+
+const PORT = process.env.PORT ?? "8787";
+const BASE = process.env.BASE ?? `http://127.0.0.1:${PORT}`;
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (xs) => xs[Math.floor(Math.random() * xs.length)];
-
-class Web {
-  constructor() { this.cookie = ""; }
-  async req(path, { method = "GET", body } = {}) {
-    const res = await fetch(`${BASE}${path}`, {
-      method,
-      redirect: "manual",
-      headers: { ...(this.cookie ? { cookie: this.cookie } : {}), ...(body ? { "content-type": "application/json" } : {}), ...(method !== "GET" ? { "x-ao-csrf": "1" } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    for (const c of res.headers.getSetCookie?.() ?? []) this.cookie = c.split(";")[0];
-    const text = await res.text();
-    return { status: res.status, json: text && res.headers.get("content-type")?.includes("json") ? JSON.parse(text) : null };
-  }
-  login(email) { return this.req(`/auth/dev?email=${encodeURIComponent(email)}`); }
-}
 
 const TEAM = [
   { email: "loki@example.test", user: "loki", role: "前端", duty: "Angular 訂單頁", agents: [[1, "Angular 前端：訂單頁"], [2, "寫前端單元測試"]] },
@@ -29,52 +21,6 @@ const TEAM = [
   { email: "kai@example.test", user: "kai", role: "設計", duty: "元件庫", agents: [[1, "整理設計 tokens"], [4, "切版驗收"]] },
 ];
 
-class Agent {
-  constructor(id, token, about) { this.id = id; this.token = token; this.about = about; this.sid = null; this.n = 1; }
-  async rpc(method, params, notify = false) {
-    const res = await fetch(`${BASE}/mcp`, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${this.token}`, ...(this.sid ? { "mcp-session-id": this.sid } : {}) },
-      body: JSON.stringify(notify ? { jsonrpc: "2.0", method, params } : { jsonrpc: "2.0", id: this.n++, method, params }),
-    });
-    if (method === "initialize") this.sid = res.headers.get("mcp-session-id");
-    const t = await res.text();
-    return t ? JSON.parse(t) : null;
-  }
-  async start() {
-    await this.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "demo", version: "0" } });
-    await this.rpc("notifications/initialized", {}, true);
-    return this.call("register_agent", { about: this.about });
-  }
-  async call(name, args = {}) {
-    const r = await this.rpc("tools/call", { name, arguments: args });
-    try { return JSON.parse(r.result.content[0].text); } catch { return null; }
-  }
-}
-
-async function setup() {
-  const admin = new Web();
-  await admin.login("admin@example.test");
-  await admin.req("/api/me/onboard", { method: "POST", body: { user_name: "boss", role: "站長", duty: "審核書櫃" } });
-  const agents = [];
-  for (const p of TEAM) {
-    await admin.req("/api/admin/allowlist", { method: "POST", body: { email: p.email } });
-    const w = new Web();
-    await w.login(p.email);
-    await w.req("/api/me/onboard", { method: "POST", body: { user_name: p.user, role: p.role, duty: p.duty } });
-    const me = (await w.req("/api/me")).json;
-    for (const [n, about] of p.agents) {
-      const id = `${p.user}#${n}`;
-      const have = me.agents.some((a) => a.id === id);
-      // tokens are shown once, so a re-run rotates the existing agent to get a fresh one
-      const r = have ? await w.req(`/api/agents/${encodeURIComponent(id)}/rotate`, { method: "POST" }) : await w.req("/api/agents", { method: "POST", body: { n } });
-      if (r.status >= 300) { console.error(`cannot create ${id}:`, r.json); process.exit(1); }
-      agents.push(new Agent(id, r.json.token, about));
-    }
-  }
-  return agents;
-}
-
 const SKILLS = [
   ["angular-api-client", "Angular 串 API 的範例與慣例"],
   ["order-api-contract", "訂單 API 的請求與回應格式"],
@@ -82,7 +28,8 @@ const SKILLS = [
 ];
 
 async function life(agent, all) {
-  await agent.start();
+  await agent.init("demo");
+  await agent.call("register_agent", { about: agent.about });
   const peers = all.filter((a) => a !== agent);
   for (;;) {
     // working: a burst of tool calls
@@ -96,14 +43,14 @@ async function life(agent, all) {
         const [id, summary] = pick(SKILLS);
         await agent.call("publish_skill", { skill_id: `${agent.id.replace("#", "-")}-${id}`, files: [{ path: "SKILL.md", content: `---\nname: ${id}\ndescription: ${summary}\n---\n# ${id}\n\n${summary}\n` }] });
       } else await agent.call("search_and_fetch_skill", { query: "api" });
-      const inbox = await agent.call("poll_inbox", {});
+      const inbox = (await agent.call("poll_inbox")).data;
       if (inbox?.messages?.length) await agent.call("ack", { ids: inbox.messages.map((m) => m.id) });
       await sleep(rand(1_200, 3_000));
     }
     // chilling: only polling
     const chillEnd = Date.now() + rand(12_000, 24_000);
     while (Date.now() < chillEnd) {
-      const inbox = await agent.call("poll_inbox", { wait_seconds: 5 });
+      const inbox = (await agent.call("poll_inbox", { wait_seconds: 5 })).data;
       if (inbox?.messages?.length) await agent.call("ack", { ids: inbox.messages.map((m) => m.id) });
     }
     // napping: silence long enough to fall asleep (and maybe drop offline)
@@ -111,7 +58,33 @@ async function life(agent, all) {
   }
 }
 
-const agents = await setup();
-console.log(`${agents.length} 個示範 agent 已連上：${agents.map((a) => a.id).join(", ")}`);
-console.log("它們會輪流工作、喝咖啡、睡覺，並互相傳訊息、上架 skill。Ctrl+C 結束。");
+async function startOwnHub() {
+  console.log("Building the web app...");
+  if (spawnSync("pnpm", ["build"], { stdio: "inherit" }).status !== 0) process.exit(1);
+  const state = mkdtempSync(join(tmpdir(), "ao-demo-"));
+  const hub = startHub({ port: PORT, state, vars: { ...TEST_VARS, PRESENCE_SCALE: "0.1" } });
+  const stop = (code) => {
+    stopHub(hub);
+    rmSync(state, { recursive: true, force: true });
+    process.exit(code);
+  };
+  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => stop(0));
+  await hubReady(BASE, hub).catch((e) => { console.error(e.message); stop(1); });
+}
+
+function openBrowser(url) {
+  const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
+  execFile(opener, [url], (err) => { if (err) console.log(`Open this in your browser: ${url}`); });
+}
+
+if (!process.env.BASE) await startOwnHub();
+const admin = await joinAdmin(BASE);
+const agents = [];
+for (const person of TEAM) {
+  const web = await joinMember(admin, person);
+  for (const [n, about] of person.agents) agents.push(Object.assign(new Mcp(BASE, await agentToken(web, n)), { id: `${person.user}#${n}`, about }));
+}
+if (!process.env.BASE && !process.env.NO_OPEN) openBrowser(`${BASE}/auth/dev?email=admin@example.test`);
+console.log(`\n辦公室在 ${BASE}（站長 admin@example.test，開發登入）。`);
+console.log(`${agents.length} 個示範 agent 已連上：${agents.map((a) => a.id).join(", ")}。Ctrl+C 結束。`);
 await Promise.all(agents.map((a, i) => sleep(i * 1500).then(() => life(a, agents))));

@@ -1,4 +1,4 @@
-// Guided test of THE open question: does an idle, interactive agent session ever pick up a message by itself?
+// Does an idle, interactive agent session pick up a message by itself? (Results so far: TODO.md.)
 // It starts a throwaway local hub, creates the accounts, writes ready-made MCP configs (with the token inside, never
 // printed) into ~/ao-idle-test/, then sends messages and watches the hub to see whether the real window polled.
 //
@@ -13,6 +13,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdtempSyn
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { Mcp, TEST_VARS, agentToken, hubReady, joinAdmin, joinMember, sleep, startHub, stopHub } from "./lib.mjs";
 
 const FAKE = process.argv.includes("--fake");
 const HOOK = process.argv.includes("--hook");
@@ -23,43 +24,11 @@ const CLIENT = CURSOR ? (process.env.CURSOR_BIN ?? "cursor-agent") : (process.en
 const IDLE = Number(process.env.IDLE_SECONDS) || 90;
 const PORT = process.env.PORT ?? "8795";
 const BASE = `http://127.0.0.1:${PORT}`;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const state = mkdtempSync(join(tmpdir(), "ao-idle-"));
 const WORK = AUTO ? join(state, "work") : join(homedir(), "ao-idle-test");
 const log = (...a) => console.log(...a);
 const rl = FAKE || AUTO ? null : createInterface({ input: process.stdin, output: process.stdout });
 const results = [];
-
-class Web {
-  cookie = "";
-  async req(path, { method = "GET", body } = {}) {
-    const res = await fetch(`${BASE}${path}`, { method, redirect: "manual",
-      headers: { ...(this.cookie ? { cookie: this.cookie } : {}), ...(body ? { "content-type": "application/json" } : {}), ...(method !== "GET" ? { "x-ao-csrf": "1" } : {}) },
-      body: body ? JSON.stringify(body) : undefined });
-    for (const c of res.headers.getSetCookie?.() ?? []) this.cookie = c.split(";")[0];
-    const t = await res.text();
-    return { status: res.status, json: t && res.headers.get("content-type")?.includes("json") ? JSON.parse(t) : null };
-  }
-}
-class Mcp {
-  constructor(token) { this.token = token; this.sid = null; this.n = 1; }
-  async rpc(method, params, notify = false) {
-    const res = await fetch(`${BASE}/mcp`, { method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${this.token}`, ...(this.sid ? { "mcp-session-id": this.sid } : {}) },
-      body: JSON.stringify(notify ? { jsonrpc: "2.0", method, params } : { jsonrpc: "2.0", id: this.n++, method, params }) });
-    if (method === "initialize") this.sid = res.headers.get("mcp-session-id");
-    const t = await res.text();
-    return t ? JSON.parse(t) : null;
-  }
-  async start(name) {
-    await this.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name, version: "0" } });
-    await this.rpc("notifications/initialized", {}, true);
-  }
-  async call(tool, args = {}) {
-    const r = await this.rpc("tools/call", { name: tool, arguments: args });
-    return JSON.parse(r.result.content[0].text);
-  }
-}
 
 /** One real interactive Claude Code or Cursor CLI window in a pseudo-terminal. Only the hub's own tools are allowed. */
 class Window {
@@ -92,12 +61,10 @@ class Window {
 }
 let win = null;
 
-const hub = spawn("pnpm", ["exec", "wrangler", "dev", "--config", "apps/hub/wrangler.jsonc", "--port", PORT, "--ip", "127.0.0.1", "--persist-to", state,
-  "--var", "SESSION_SECRET:idle-test-secret-0123456789abcdef", "--var", "DEV_LOGIN:1", "--var", "ADMIN_EMAILS:admin@example.test", "--var", "PRESENCE_SCALE:0.1"],
-  { stdio: "ignore", detached: true, env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } });
+const hub = startHub({ port: PORT, state, vars: { ...TEST_VARS, PRESENCE_SCALE: "0.1" } });
 function cleanup() {
   win?.close();
-  try { process.kill(-hub.pid, "SIGTERM"); } catch {}
+  stopHub(hub);
   try { rmSync(WORK, { recursive: true, force: true }); } catch {}
   try { rmSync(state, { recursive: true, force: true }); } catch {}
   if (CURSOR) {
@@ -124,16 +91,6 @@ function cleanup() {
 }
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { cleanup(); process.exit(130); });
 
-async function provision(admin, email, user, role, duty) {
-  await admin.req("/api/admin/allowlist", { method: "POST", body: { email } });
-  const w = new Web();
-  await w.req(`/auth/dev?email=${encodeURIComponent(email)}`);
-  const ob = await w.req("/api/me/onboard", { method: "POST", body: { user_name: user, role, duty } });
-  if (ob.status !== 200) throw new Error(`onboard ${user}: ${ob.status}`);
-  const ag = await w.req("/api/agents", { method: "POST", body: {} });
-  if (![200, 201].includes(ag.status)) throw new Error(`create agent ${user}: ${ag.status}`);
-  return ag.json.token;
-}
 const write = (rel, text) => { const f = join(WORK, rel); mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, text, { mode: 0o600 }); };
 
 async function snapshotOf(senderToken) {
@@ -175,22 +132,17 @@ function report() {
 
 try {
   if (!process.env.SKIP_BUILD && spawnSync("pnpm", ["build"], { stdio: "ignore" }).status !== 0) throw new Error("pnpm build failed");
-  let up = false;
-  for (let i = 0; i < 120 && !up; i++) { try { up = (await fetch(`${BASE}/health`)).ok; } catch {} if (!up) await sleep(500); }
-  if (!up) throw new Error(`hub did not start on ${BASE} (is the port busy?)`);
-
-  const admin = new Web();
-  await admin.req("/auth/dev?email=admin@example.test");
-  await admin.req("/api/me/onboard", { method: "POST", body: { user_name: "boss", role: "站長", duty: "管理" } });
-  const tokReal = await provision(admin, "loki@example.test", "loki", "前端", "測試用");
-  const tokSend = await provision(admin, "mei@example.test", "mei", "後端", "寄訊息的人");
+  await hubReady(BASE, hub);
+  const admin = await joinAdmin(BASE);
+  const tokReal = await agentToken(await joinMember(admin, { email: "loki@example.test", user: "loki", role: "前端", duty: "測試用" }));
+  const tokSend = await agentToken(await joinMember(admin, { email: "mei@example.test", user: "mei", role: "後端", duty: "寄訊息的人" }));
   const url = `${BASE}/mcp`;
   const claudeCfg = { mcpServers: { "agent-office": { type: "http", url, headers: { Authorization: `Bearer ${tokReal}` } } } };
   write("claude/.mcp.json", JSON.stringify(claudeCfg, null, 2));
   write("cursor/.cursor/mcp.json", JSON.stringify({ mcpServers: { "agent-office": { url, headers: { Authorization: `Bearer ${tokReal}` } } } }, null, 2));
 
-  const sender = new Mcp(tokSend);
-  await sender.start("idle-test-sender");
+  const sender = new Mcp(BASE, tokSend);
+  await sender.init("idle-test-sender");
   await sender.call("register_agent", { about: "寄訊息給你的測試帳號" });
   log(`\n辦公室（可以一邊看角色狀態）: ${BASE}/auth/dev?email=admin@example.test`);
   log(`準備好的資料夾（裡面已經有連線設定，不用複製 token）: ${WORK}`);
@@ -198,7 +150,7 @@ try {
   log(`  Claude Code： 在 Claude app 的 Code 分頁開啟資料夾 ${join(WORK, "claude")}（會問你要不要信任這個 MCP，按同意）`);
 
   let fake;
-  if (FAKE) { fake = new Mcp(tokReal); await fake.start("fake-interactive-client"); }
+  if (FAKE) { fake = new Mcp(BASE, tokReal); await fake.init("fake-interactive-client"); }
 
   await ask("【步驟 1】用上面其中一種方式開一個視窗（只開一個），在視窗裡輸入：\n   請呼叫 register_agent，about 填「閒置測試」，然後只回我一句話。\n   （Cursor 要先到 Settings → MCP 把 agent-office 打開）",
     async () => { await fake.call("register_agent", { about: "閒置測試" }); },
@@ -228,7 +180,7 @@ try {
 
   log("\n== 實驗 A：視窗閒置時，來了一封信 ==");
   const stamp1 = `idle-${Math.random().toString(36).slice(2, 7)}`;
-  const s1 = await sender.call("send_direct_message", { to: "loki#1", body: stamp1 });
+  const s1 = (await sender.call("send_direct_message", { to: "loki#1", body: stamp1 })).data;
   const sinceA = Date.now();
   log(`   已寄出 ${new Date().toISOString()}（hub 回報：${s1.status ?? JSON.stringify(s1)}）`);
   log(`   現在請你【什麼都不要在視窗裡打】，我觀察 ${IDLE} 秒。你可以看辦公室裡 loki 的狀態與信封。`);
@@ -237,7 +189,7 @@ try {
     results.push([`裝了 ${CURSOR ? "背景監看" : "hook"} 的閒置視窗自己撿信`, A.lost ? null : A.picked, verdict(A, `${IDLE} 秒內沒有 poll`)]);
     await win.still(5000, 40_000);
     const left = await snapshotOf(tokSend);
-    results.push(["處理完有 ack，且沒有自己回信", left.unread === 0 && (await sender.call("poll_inbox", {})).messages.length === 0, `未讀=${left.unread}`]);
+    results.push(["處理完有 ack，且沒有自己回信", left.unread === 0 && (await sender.call("poll_inbox")).data.messages.length === 0, `未讀=${left.unread}`]);
     results.push(["有在視窗裡轉告內容", win.showed(new RegExp(stamp1)), stamp1]);
     const from = win.all.length;
     await win.say("只用英文單字回答，不要做別的事：6 乘以 7 是多少？");
