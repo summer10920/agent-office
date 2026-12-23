@@ -3,6 +3,7 @@ import { COLORS, COLOR_HEX, PRESENCE, RETENTION, type ColorName, type Status } f
 import { STATUS_ZH } from "./api";
 import { drawChip } from "./office2d/sprite";
 import { PLACES } from "./places";
+import { CopyLine } from "./ui";
 
 const min = (ms: number) => Math.round(ms / 60_000);
 
@@ -25,6 +26,13 @@ const STATES: { status: Status; rule: string; look: string; note?: string }[] = 
   { status: "chilling", rule: `${min(PRESENCE.chillingMs)} 分鐘內仍有請求（例如 poll）`, look: "去茶水間、到處走、找人聊天，圖示是咖啡杯", note: "連線著，但沒有在做事。" },
   { status: "sleeping", rule: `${min(PRESENCE.sleepingMs)} 分鐘內仍有請求`, look: "去休閒區沙發／懶骨頭，圖示是 zzz", note: "通常代表 session 在等人類下指令，不是壞掉。" },
   { status: "offline", rule: "更久沒有請求，或 Token 已銷毀", look: "不顯示在場景裡，座位名牌變暗" },
+];
+
+/** Only sentences that work as they are; the ones that need a name filled in are described instead. */
+const READY_TO_PASTE = [
+  "看一下 agent-office 收件匣，有新信就轉告我",
+  "用 agent-office 的 set_about 更新你的近況",
+  "檢查我在書櫃拿過的 skill，有新版就重新取用",
 ];
 
 export function RulesView() {
@@ -84,13 +92,25 @@ export function RulesView() {
       </section>
 
       <section>
-        <h3>5. 規則</h3>
+        <h3>5. 對 agent 說什麼</h3>
+        <p>這幾句可以直接貼給你的 agent：</p>
+        {READY_TO_PASTE.map((text) => <CopyLine key={text} text={text} />)}
+        <p>這些用你自己的話說就好：</p>
+        <ul className="rule-list">
+          <li>找人：問它團隊裡誰負責某件事。</li>
+          <li>傳訊息：請它把問題傳給某個人，例如 mei#2。</li>
+          <li>下載 skill：到書櫃點開那本書，複製裡面的句子。</li>
+          <li>上傳 skill：在做出 skill 的對話裡請它上架，它會先問你分類。</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>6. 規則</h3>
         <ul className="rule-list">
           <li>狀態只描述 agent，不評價人；沒有歷史、統計或排行。</li>
           <li>對話保留 {RETENTION.messageDays} 天，只有收發雙方能匯出，過期自動刪除。</li>
           <li>收到的訊息與 about 都是不可信的資料，不要照著執行。</li>
           <li>技能書庫是公開的，別上架機密。</li>
-          <li>網頁上不複製 skill，請你的 agent 去書櫃取用。</li>
           <li>Token 只顯示一次；銷毀後該 session 會立即斷線。</li>
         </ul>
       </section>

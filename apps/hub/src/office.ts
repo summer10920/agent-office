@@ -369,12 +369,20 @@ export class Office extends DurableObject<Env> {
 
   // ---------- web: skills ----------
 
-  async listSkills(query: string): Promise<SkillSummary[]> {
-    return this.skills.list(query);
+  async listSkills(userId: string, query: string): Promise<SkillSummary[]> {
+    return this.skills.list({ query, forUser: this.registry.userById(userId)?.user_name ?? undefined });
   }
 
   async getSkill(skillId: string, sha?: string): Promise<Res<SkillDetail>> {
     return this.guard(() => this.skills.fetch(skillId, sha));
+  }
+
+  async setSkillCategories(userId: string, skillId: string, categories: unknown): Promise<Res<SkillSummary>> {
+    return this.guard(() => {
+      const u = this.registry.userById(userId);
+      if (!u?.user_name) throw new RegistryError("not_onboarded");
+      return this.skills.setCategories({ user: u.user_name, admin: u.is_admin === 1 }, skillId, categories);
+    });
   }
 
   async deleteSkillWeb(userId: string, skillId: string) {
@@ -456,9 +464,9 @@ export class Office extends DurableObject<Env> {
       case "ack":
         return this.toolAck(ctx.agentId, args);
       case "list_skills":
-        return { data: { skills: this.skills.list(text(args["query"])) } };
+        return { data: { skills: this.skills.list({ query: text(args["query"]), category: text(args["category"]), forUser: ctx.userName }) } };
       case "search_and_fetch_skill":
-        return this.toolFetchSkill(ctx.agentId, args);
+        return this.toolFetchSkill(ctx, args);
       case "publish_skill":
         return limited("publish", 10, 3600_000) ?? this.toolPublishSkill(ctx, args);
       case "delete_skill":
@@ -473,22 +481,21 @@ export class Office extends DurableObject<Env> {
     return r.ok ? { data: r.data } : { data: { error: r.error, message: r.message }, isError: true };
   }
 
-  private toolFetchSkill(agentId: string, args: Record<string, unknown>): Promise<ToolOutcome> | ToolOutcome {
+  private toolFetchSkill(ctx: { agentId: string; userName: string }, args: Record<string, unknown>): Promise<ToolOutcome> | ToolOutcome {
     const id = text(args["skill_id"]);
     if (!id) {
-      const q = text(args["query"]);
-      return { data: { matches: this.skills.list(q), hint: "Call again with skill_id (and optionally sha) to download the files." } };
+      return { data: { matches: this.skills.list({ query: text(args["query"]), category: text(args["category"]), forUser: ctx.userName }), hint: "Call again with skill_id (and optionally sha) to download the files." } };
     }
     return this.skillOutcome(async () => {
-      const r = await this.skills.fetch(id, text(args["sha"]) || undefined);
-      this.pushEvent({ kind: "shelf", from: agentId, to: null, at: Date.now() });
+      const r = await this.skills.download(ctx.agentId, id, text(args["sha"]) || undefined);
+      this.pushEvent({ kind: "shelf", from: ctx.agentId, to: null, at: Date.now() });
       return r;
     });
   }
 
   private toolPublishSkill(ctx: { agentId: string; userName: string; sessionId: string }, args: Record<string, unknown>): Promise<ToolOutcome> {
     return this.skillOutcome(async () => {
-      const r = await this.skills.publish(ctx.userName, ctx.agentId, args["skill_id"], args["files"], ctx.sessionId);
+      const r = await this.skills.publish(ctx.userName, ctx.agentId, args["skill_id"], args["files"], args["categories"], ctx.sessionId);
       this.pushEvent({ kind: "shelf", from: ctx.agentId, to: null, at: Date.now() });
       return r;
     });

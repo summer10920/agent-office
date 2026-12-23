@@ -3,7 +3,7 @@ import type { AdminOverview, SkillSummary } from "@agent-office/shared";
 import { api, errMsg, fmtTime, STATUS_ZH } from "./api";
 import { useApp } from "./ctx";
 import { Confirm } from "./ui";
-import { SkillBadges } from "./SkillsView";
+import { SkillBadges } from "./SkillBook";
 
 interface Pending { title: string; message: string; label: string; run: () => Promise<unknown> }
 

@@ -57,3 +57,5 @@ export function fmtAgo(sec: number | null): string {
   if (sec < 86400) return `${Math.floor(sec / 3600)} 小時前`;
   return `${Math.floor(sec / 86400)} 天前`;
 }
+
+export const fmtSince = (v: string) => fmtAgo(Math.max(0, Math.floor((Date.now() - new Date(v).getTime()) / 1000)));

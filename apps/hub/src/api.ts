@@ -90,12 +90,13 @@ export async function handleApi(request: Request, env: Env, url: URL, bearerAgen
     if (!agentRoute[2] && method === "DELETE") return fromRes(await office.destroyAgent(user.id, id));
   }
 
-  if (path === "/api/skills" && method === "GET") return json({ skills: await office.listSkills(url.searchParams.get("query") ?? "") });
+  if (path === "/api/skills" && method === "GET") return json({ skills: await office.listSkills(user.id, url.searchParams.get("query") ?? "") });
   const skillRoute = /^\/api\/skills\/([^/]+)$/.exec(path);
   if (skillRoute) {
     const id = decodeURIComponent(skillRoute[1]!);
     if (method === "GET") return fromRes(await office.getSkill(id, url.searchParams.get("sha") ?? undefined));
     if (method === "DELETE") return fromRes(await office.deleteSkillWeb(user.id, id));
+    if (method === "PATCH") return fromRes(await office.setSkillCategories(user.id, id, (await body(request))["categories"]));
   }
 
   if (path.startsWith("/api/admin/")) {

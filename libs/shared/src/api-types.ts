@@ -1,6 +1,8 @@
 // Wire types of the JSON API (/api/*). The Worker produces them, the React app consumes them.
 // Keep this file the single source of truth: change it first, then both sides.
 
+import type { SkillCategory } from "./config";
+
 export type Status = "busy" | "chilling" | "sleeping" | "offline";
 export type ColorName = "red" | "orange" | "yellow" | "green" | "blue" | "indigo" | "purple" | "gray";
 
@@ -35,6 +37,15 @@ export interface MeAgent {
   unread: number;
 }
 
+/** A version of a skill that one of the user's own agents downloaded or published last. */
+export interface SkillCopy {
+  agent: string;
+  sha: string;
+  at: string;
+  /** still the version on the shelf */
+  current: boolean;
+}
+
 export interface SkillSummary {
   id: string;
   title: string;
@@ -48,6 +59,9 @@ export interface SkillSummary {
   reviewed: boolean;
   has_scripts: boolean;
   sha: string | null;
+  categories: SkillCategory[];
+  /** Copies held by the asking user's agents. Private: left out of the office state everyone sees. */
+  copies?: SkillCopy[];
 }
 
 export interface SkillDetail extends SkillSummary {
@@ -174,12 +188,12 @@ export interface DataExport {
   format: "agent-office-export";
   version: 1;
   exported_at: string;
-  tables: Record<"users" | "agents" | "skills" | "skill_files" | "audit", ExportRow[]>;
+  tables: Record<"users" | "agents" | "skills" | "skill_files" | "skill_copies" | "audit", ExportRow[]>;
   /** What the user's own agents sent or received within RETENTION.messageDays. */
   messages: ExportMessage[];
 }
 
-/** The full export behind the filing cabinet (admins only). Leaves out tokens and all messages: admins may not read those. */
+/** The full export behind the filing cabinet (admins only). Leaves out what admins may not read: tokens, messages and who holds which skill. */
 export interface AdminExport {
   format: "agent-office-full-export";
   version: 1;

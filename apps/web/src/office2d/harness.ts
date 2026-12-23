@@ -73,7 +73,7 @@ function snapshot(): Snapshot {
     people: [],
     events: events.map((e) => ({ kind: e.kind, from: e.from, to: e.to, ago_ms: now - e.at })),
     skills: new Array(7).fill(0).map((_, i) => ({
-      id: `s${i}`, title: "t", summary: "", contributor: "loki", created_at: "", updated_at: "", status: "reviewed" as const, reviewed: true, has_scripts: false, sha: null,
+      id: `s${i}`, title: "t", summary: "", contributor: "loki", created_at: "", updated_at: "", status: "reviewed" as const, reviewed: true, has_scripts: false, sha: null, categories: [],
     })),
     now,
   };

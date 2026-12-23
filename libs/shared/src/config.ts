@@ -3,6 +3,8 @@
 import type { ColorName } from "./api-types";
 
 export const COLORS = ["red", "orange", "yellow", "green", "blue", "indigo", "purple"] as const;
+/** One color per agent, so this is also how many agents a user can have. */
+export const MAX_AGENTS = COLORS.length;
 
 export const LIMITS = {
   maxBodyBytes: 32 * 1024,
@@ -17,6 +19,20 @@ export const LIMITS = {
 
 /** How long the hub keeps what people can export; older rows are deleted. */
 export const RETENTION = { messageDays: 30, auditDays: 90 } as const;
+
+/** Who a skill is for. The ids are stored and used by agents, the names are shown to people. */
+export const SKILL_CATEGORIES = {
+  frontend: "前端",
+  backend: "後端",
+  design: "設計",
+  qa: "測試",
+  devops: "維運",
+  data: "資料",
+  product: "產品",
+  general: "通用",
+} as const;
+export type SkillCategory = keyof typeof SKILL_CATEGORIES;
+export const MAX_SKILL_CATEGORIES = 3;
 
 /** Presence thresholds, measured from the last authenticated request / last non-poll call. */
 export const PRESENCE = {

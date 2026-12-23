@@ -1,4 +1,4 @@
-import { RETENTION, type AdminExport, type DataExport, type ExportRow } from "./config";
+import { MAX_AGENTS, RETENTION, type AdminExport, type DataExport, type ExportRow } from "./config";
 import type { AgentRow, AuthResult, UserRow } from "./types";
 import { hex, rows } from "./util";
 
@@ -64,10 +64,19 @@ export class Registry {
       CREATE TABLE IF NOT EXISTS skills (
         id TEXT PRIMARY KEY, owner_user TEXT, created_at INTEGER, created_agent TEXT,
         updated_at INTEGER, updated_agent TEXT, status TEXT, reviewed_sha TEXT, current_sha TEXT,
-        title TEXT, summary TEXT, has_scripts INTEGER DEFAULT 0, deleted_at INTEGER
+        title TEXT, summary TEXT, has_scripts INTEGER DEFAULT 0, deleted_at INTEGER, categories TEXT DEFAULT ''
+      );
+      CREATE TABLE IF NOT EXISTS skill_copies (
+        agent_id TEXT, user_name TEXT, skill_id TEXT, sha TEXT, at INTEGER, PRIMARY KEY (agent_id, skill_id)
       );
       CREATE TABLE IF NOT EXISTS skill_files (skill_id TEXT, path TEXT, content TEXT, PRIMARY KEY (skill_id, path));
     `);
+    this.addColumn("skills", "categories", "TEXT DEFAULT ''");
+  }
+
+  /** For columns that came after a table was first created: `IF NOT EXISTS` leaves an existing table as it is. */
+  private addColumn(table: string, column: string, type: string): void {
+    if (!this.all<{ name: string }>(`PRAGMA table_info(${table})`).some((c) => c.name === column)) this.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   }
 
   purgeAudit(): void {
@@ -105,11 +114,12 @@ export class Registry {
       agents,
       skills,
       skill_files: this.all("SELECT * FROM skill_files WHERE skill_id IN (SELECT id FROM skills WHERE owner_user = ?) ORDER BY skill_id, path", u.user_name),
+      skill_copies: this.all("SELECT * FROM skill_copies WHERE user_name = ? ORDER BY agent_id, skill_id", u.user_name),
       audit,
     };
   }
 
-  /** Every identity table for admins. Tokens stay out (hashes too), and so do messages: admins may not read those. */
+  /** Every identity table for admins. Tokens stay out (hashes too), and so do messages and skill copies: those are private. */
   exportAll(): AdminExport["tables"] {
     return {
       allowlist: this.all("SELECT * FROM allowlist ORDER BY email"),
@@ -237,11 +247,11 @@ export class Registry {
     const used = new Set(this.agentsOfUser(userId).map((a) => a.n));
     let n = wantedN;
     if (n !== undefined) {
-      if (!Number.isInteger(n) || n < 1 || n > 7) throw new RegistryError("invalid_number", "n must be 1..7");
+      if (!Number.isInteger(n) || n < 1 || n > MAX_AGENTS) throw new RegistryError("invalid_number", `n must be 1..${MAX_AGENTS}`);
       if (used.has(n)) throw new RegistryError("number_taken");
     } else {
-      for (let i = 1; i <= 7; i++) if (!used.has(i)) { n = i; break; }
-      if (n === undefined) throw new RegistryError("agent_limit", "At most 7 agents per user");
+      for (let i = 1; i <= MAX_AGENTS; i++) if (!used.has(i)) { n = i; break; }
+      if (n === undefined) throw new RegistryError("agent_limit", `At most ${MAX_AGENTS} agents per user`);
     }
     const id = `${user.user_name}#${n}`;
     this.run("INSERT INTO agents (id, user_id, n, created_at) VALUES (?, ?, ?, ?)", id, userId, n, Date.now());

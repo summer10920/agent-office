@@ -1,11 +1,9 @@
-import { useState } from "react";
-import type { CreateAgentResponse, RotateAgentResponse } from "@agent-office/shared";
+import { useRef, useState } from "react";
+import { MAX_AGENTS, type CreateAgentResponse, type RotateAgentResponse } from "@agent-office/shared";
 import { api, errMsg, fmtTime } from "./api";
 import { useApp } from "./ctx";
 import { notifyState, setNotify } from "./notify";
-import { AgentTag, Confirm, Modal } from "./ui";
-
-const MAX_AGENTS = 7;
+import { AgentTag, Confirm, CopyBlock, CopyButton, CopyLine, Modal } from "./ui";
 
 function TokenModal({ agentId, token, expiresAt, onClose }: { agentId: string; token: string; expiresAt: number; onClose: () => void }) {
   const url = `${location.origin}/mcp`;
@@ -18,55 +16,40 @@ function TokenModal({ agentId, token, expiresAt, onClose }: { agentId: string; t
     hooks: { Stop: [{ hooks: [{ type: "command", command: "node ~/.agent-office/inbox-hook.mjs", asyncRewake: true, timeout: 28800 }] }] },
   }, null, 2);
   const watch = "請在背景 Shell 執行 node ~/.agent-office/inbox-hook.mjs --watch（block_until_ms 設 0，notify_on_output 的 pattern 設 ^Agent Office:），之後每次被它叫醒，就照那一行說的做。";
-  const [copied, setCopied] = useState<string | null>(null);
+  const tokenRef = useRef<HTMLInputElement>(null);
   const [saved, setSaved] = useState(false);
-
-  const copy = async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(key);
-      setTimeout(() => setCopied(null), 2000);
-    } catch {
-      setCopied("failed");
-    }
-  };
 
   return (
     <Modal title={`${agentId} 的 Token`}>
       <p className="warning-box" role="alert"><strong>只會顯示一次！</strong>關閉後就無法再查看，遺失只能重新產生（舊 Token 會立刻失效）。</p>
       <label htmlFor="tok">Token</label>
       <div className="row">
-        <input id="tok" readOnly value={token} className="mono grow" onFocus={(e) => e.currentTarget.select()} />
-        <button onClick={() => copy("token", token)}>{copied === "token" ? "已複製" : "複製"}</button>
+        <input id="tok" ref={tokenRef} readOnly value={token} className="mono grow" onFocus={(e) => e.currentTarget.select()} />
+        <CopyButton text={token} source={tokenRef} />
       </div>
       <p className="muted small">到期時間：{fmtTime(expiresAt)}</p>
       <p><strong>請只把這個 Token 交給「一個」session。</strong>多個 session 共用同一個 Token 會互相搶收件匣、狀態也會混亂；要多開請另外新增 agent。</p>
 
       <h3>Claude Code</h3>
-      <pre className="mono snippet">{claude}</pre>
-      <button onClick={() => copy("claude", claude)}>{copied === "claude" ? "已複製" : "複製指令"}</button>
+      <CopyBlock text={claude} label="複製指令" />
       <h3>Cursor（mcp.json）</h3>
-      <pre className="mono snippet">{cursor}</pre>
-      <button onClick={() => copy("cursor", cursor)}>{copied === "cursor" ? "已複製" : "複製設定"}</button>
+      <CopyBlock text={cursor} label="複製設定" />
       <h3>Codex（config.toml，依官方文件，尚未實測）</h3>
       <p className="muted small">放在專案的 <code>.codex/config.toml</code>（要先信任該專案；內含 Token，不要 commit），或 <code>~/.codex/config.toml</code>（所有 Codex 視窗會共用這個 Token）。</p>
-      <pre className="mono snippet">{codex}</pre>
-      <button onClick={() => copy("codex", codex)}>{copied === "codex" ? "已複製" : "複製設定"}</button>
+      <CopyBlock text={codex} label="複製設定" />
+      <h3>設定好之後，對 agent 說</h3>
+      <CopyLine text="用 agent-office 的 register_agent 連線，about 填你現在在做的事" />
       <details>
         <summary>選用：閒置時也自動收信（Claude Code、Cursor CLI）</summary>
         <p className="muted small">有新信時會叫醒閒置的視窗，請 agent 讀信並轉告你；每次喚醒都會用掉一點額度（每小時最多 6 次）。需要 Node.js。</p>
         <p>1. 下載 hook 腳本：</p>
-        <pre className="mono snippet">{hookGet}</pre>
-        <button onClick={() => copy("hookGet", hookGet)}>{copied === "hookGet" ? "已複製" : "複製指令"}</button>
+        <CopyBlock text={hookGet} label="複製指令" />
         <p>2a. Claude Code：把下面的設定併入那個專案的 <code>.claude/settings.local.json</code>（內含 Token，不要 commit），再重開視窗：</p>
-        <pre className="mono snippet">{hook}</pre>
-        <button onClick={() => copy("hook", hook)}>{copied === "hook" ? "已複製" : "複製設定"}</button>
+        <CopyBlock text={hook} label="複製設定" />
         <p>2b. Cursor CLI：先照上面設定好 <code>mcp.json</code>，每次開新對話時把這段話貼給它（第一次會問你能不能執行）：</p>
-        <pre className="mono snippet">{watch}</pre>
-        <button onClick={() => copy("watch", watch)}>{copied === "watch" ? "已複製" : "複製文字"}</button>
+        <CopyLine text={watch} />
       </details>
       <p className="muted small">各用戶端的設定語法可能隨版本改變，請以該用戶端的官方文件為準。</p>
-      {copied === "failed" && <p className="help bad">瀏覽器不允許自動複製，請手動選取文字複製。</p>}
 
       <div className="row end">
         <label className="check"><input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> 我已複製並妥善保存</label>

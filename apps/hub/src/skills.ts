@@ -1,3 +1,4 @@
+import { MAX_SKILL_CATEGORIES, SKILL_CATEGORIES, userOf, type SkillCategory, type SkillSummary } from "./config";
 import type { SkillFile } from "./types";
 import { hex, rows } from "./util";
 
@@ -96,6 +97,18 @@ function validateSkill(skillId: unknown, filesIn: unknown): ValidSkill & { skill
   return { skillId, files, title, summary, hasScripts };
 }
 
+/** `undefined` means "not given"; an empty list clears the categories. */
+function validateCategories(v: unknown): SkillCategory[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  const allowed = Object.keys(SKILL_CATEGORIES);
+  if (!Array.isArray(v) || v.some((c) => !allowed.includes(c as string))) {
+    throw new SkillError("invalid_category", `categories must be a list of: ${allowed.join(", ")}`);
+  }
+  const picked = [...new Set(v as SkillCategory[])];
+  if (picked.length > MAX_SKILL_CATEGORIES) throw new SkillError("too_many_categories", `at most ${MAX_SKILL_CATEGORIES} categories`);
+  return picked;
+}
+
 function unquote(v: string): string {
   return v.trim().replace(/^(["'])([\s\S]*)\1$/, "$2");
 }
@@ -150,23 +163,25 @@ interface SkillRow {
   summary: string;
   has_scripts: number;
   deleted_at: number | null;
+  /** comma-separated ids */
+  categories: string;
 }
 
-export interface SkillSummary {
-  id: string;
-  title: string;
-  summary: string;
-  contributor: string;
-  created_at: string;
-  updated_at: string;
-  status: "unreviewed" | "reviewed";
-  /** reviewed AND the reviewed version is the current one */
-  reviewed: boolean;
-  has_scripts: boolean;
-  sha: string | null;
+const categoriesOf = (r: SkillRow) => (r.categories ? r.categories.split(",") : []) as SkillCategory[];
+
+const NO_CATEGORY_HINT =
+  "This skill has no category yet. Suggest fitting ones to your user, ask them to choose, then publish it again with `categories`. They can also set them on the web page.";
+
+interface CopyRow {
+  agent_id: string;
+  skill_id: string;
+  sha: string;
+  at: number;
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
+
+const copyOf = (c: CopyRow, r: SkillRow) => ({ agent: c.agent_id, sha: c.sha, at: iso(c.at), current: c.sha === r.current_sha });
 
 export class SkillService {
   constructor(
@@ -216,14 +231,43 @@ export class SkillService {
       reviewed: r.status === "reviewed" && r.reviewed_sha !== null && r.reviewed_sha === r.current_sha,
       has_scripts: r.has_scripts === 1,
       sha: r.current_sha,
+      categories: categoriesOf(r),
     };
   }
 
-  list(query = ""): SkillSummary[] {
+  /** With `forUser` every skill also lists the copies that user's agents hold. */
+  list({ query = "", category = "", forUser }: { query?: string; category?: string; forUser?: string } = {}): SkillSummary[] {
     const q = query.trim().toLowerCase();
+    const copies = forUser ? this.all<CopyRow>("SELECT * FROM skill_copies WHERE user_name = ? ORDER BY agent_id", forUser) : [];
     return this.all<SkillRow>("SELECT * FROM skills WHERE deleted_at IS NULL ORDER BY updated_at DESC")
-      .filter((r) => !q || `${r.id} ${r.title} ${r.summary} ${r.owner_user}`.toLowerCase().includes(q))
-      .map((r) => this.summary(r));
+      .filter((r) => !category || categoriesOf(r).some((c) => c === category))
+      .filter((r) => !q || `${r.id} ${r.title} ${r.summary} ${r.owner_user} ${categoriesOf(r).map((c) => `${c} ${SKILL_CATEGORIES[c]}`).join(" ")}`.toLowerCase().includes(q))
+      .map((r) => ({ ...this.summary(r), ...(forUser ? { copies: copies.filter((c) => c.skill_id === r.id).map((c) => copyOf(c, r)) } : {}) }));
+  }
+
+  /** Remembers which version an agent has: its last download or publish. */
+  private keepCopy(agentId: string, skillId: string, sha: string): void {
+    this.run("INSERT OR REPLACE INTO skill_copies (agent_id, user_name, skill_id, sha, at) VALUES (?, ?, ?, ?, ?)", agentId, userOf(agentId), skillId, sha, Date.now());
+  }
+
+  /** A download by an agent. Previews on the web page use `fetch` and leave no copy. */
+  async download(agentId: string, skillId: string, sha?: string) {
+    const got = await this.fetch(skillId, sha);
+    this.keepCopy(agentId, skillId, got.sha);
+    return got;
+  }
+
+  /** Categories describe the shelf, not the files, so the version and its review stay as they are. */
+  setCategories(actor: { user: string; admin: boolean }, skillId: string, categoriesIn: unknown): SkillSummary {
+    const r = this.row(skillId);
+    if (!r || r.deleted_at) throw new SkillError("not_found", `no skill "${skillId}"`);
+    if (r.owner_user !== actor.user && !actor.admin) throw new SkillError("not_owner", "only the contributor or an admin can change the categories");
+    const picked = validateCategories(categoriesIn);
+    if (!picked) throw new SkillError("invalid_category", "categories is missing; send an empty list to clear them");
+    const categories = picked.join(",");
+    this.run("UPDATE skills SET categories = ? WHERE id = ?", categories, skillId);
+    this.audit(actor.user, "skill_categorize", { skill: skillId, categories });
+    return this.summary(this.row(skillId)!);
   }
 
   tombstones(): { id: string; owner: string; deleted_at: string }[] {
@@ -240,12 +284,13 @@ export class SkillService {
     return out;
   }
 
-  async publish(userName: string, agentId: string, skillId: unknown, filesIn: unknown, sessionId?: string) {
+  async publish(userName: string, agentId: string, skillId: unknown, filesIn: unknown, categoriesIn: unknown, sessionId?: string) {
     const v = validateSkill(skillId, filesIn);
-    return this.exclusive(() => this.publishValid(userName, agentId, v, sessionId));
+    const categories = validateCategories(categoriesIn);
+    return this.exclusive(() => this.publishValid(userName, agentId, v, categories, sessionId));
   }
 
-  private async publishValid(userName: string, agentId: string, v: ReturnType<typeof validateSkill>, sessionId?: string) {
+  private async publishValid(userName: string, agentId: string, v: ReturnType<typeof validateSkill>, categoriesIn?: SkillCategory[], sessionId?: string) {
     const existing = this.row(v.skillId);
     if (existing && existing.owner_user !== userName) {
       throw new SkillError(
@@ -257,29 +302,32 @@ export class SkillService {
     }
     const now = Date.now();
     const created = !existing;
+    const categories = categoriesIn ?? (existing ? categoriesOf(existing) : []); // an update that names none keeps them
     const meta = {
       owner: { user: userName },
       created: { at: iso(existing?.created_at ?? now), agent: existing?.created_agent ?? agentId, session_id: sessionId ?? null },
       updated: { at: iso(now), agent: agentId, session_id: sessionId ?? null },
       status: "unreviewed",
+      categories,
     };
     const files = [...v.files, { path: META_PATH, content: JSON.stringify(meta, null, 2) + "\n" }];
     const sha = await this.store.put(v.skillId, files, `${created ? "add" : "update"} skill ${v.skillId} by ${userName} (${agentId})`);
     if (created) {
       this.run(
-        "INSERT INTO skills (id, owner_user, created_at, created_agent, updated_at, updated_agent, status, current_sha, title, summary, has_scripts) VALUES (?, ?, ?, ?, ?, ?, 'unreviewed', ?, ?, ?, ?)",
-        v.skillId, userName, now, agentId, now, agentId, sha, v.title, v.summary, v.hasScripts ? 1 : 0,
+        "INSERT INTO skills (id, owner_user, created_at, created_agent, updated_at, updated_agent, status, current_sha, title, summary, has_scripts, categories) VALUES (?, ?, ?, ?, ?, ?, 'unreviewed', ?, ?, ?, ?, ?)",
+        v.skillId, userName, now, agentId, now, agentId, sha, v.title, v.summary, v.hasScripts ? 1 : 0, categories.join(","),
       );
     } else {
       // Any update (and re-publishing after a delete) resets the review mark.
       this.run(
-        "UPDATE skills SET updated_at = ?, updated_agent = ?, status = 'unreviewed', current_sha = ?, title = ?, summary = ?, has_scripts = ?, deleted_at = NULL WHERE id = ?",
-        now, agentId, sha, v.title, v.summary, v.hasScripts ? 1 : 0, v.skillId,
+        "UPDATE skills SET updated_at = ?, updated_agent = ?, status = 'unreviewed', current_sha = ?, title = ?, summary = ?, has_scripts = ?, categories = ?, deleted_at = NULL WHERE id = ?",
+        now, agentId, sha, v.title, v.summary, v.hasScripts ? 1 : 0, categories.join(","), v.skillId,
       );
     }
     this.audit(userName, created ? "skill_publish" : "skill_update", { skill: v.skillId, agent: agentId, sha });
+    this.keepCopy(agentId, v.skillId, sha);
     const pull_request = await this.syncPull(v.skillId);
-    return { skill_id: v.skillId, sha, created, status: "unreviewed" as const, has_scripts: v.hasScripts, pull_request };
+    return { skill_id: v.skillId, sha, created, status: "unreviewed" as const, categories, has_scripts: v.hasScripts, pull_request, hint: categories.length ? undefined : NO_CATEGORY_HINT };
   }
 
   /** Without a sha this is the version the hub published last, even if the repo was changed some other way since. */
@@ -330,6 +378,7 @@ export class SkillService {
     const r = this.row(skillId);
     if (!r || !r.deleted_at) throw new SkillError("not_found", "no tombstone for that id");
     this.run("DELETE FROM skills WHERE id = ?", skillId);
+    this.run("DELETE FROM skill_copies WHERE skill_id = ?", skillId); // the next skill with this id is a different one
     this.audit(adminUser, "skill_release_id", { skill: skillId, previous_owner: r.owner_user });
   }
 }

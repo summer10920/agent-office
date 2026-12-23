@@ -1,4 +1,4 @@
-import { LIMITS, RETENTION } from "./config";
+import { LIMITS, MAX_SKILL_CATEGORIES, RETENTION, SKILL_CATEGORIES } from "./config";
 import { officeOf } from "./http";
 import type { Env, ToolOutcome } from "./types";
 import { text } from "./util";
@@ -24,6 +24,7 @@ interface ToolDef {
 }
 
 const str = (description: string) => ({ type: "string", description });
+const category = { type: "string", enum: Object.keys(SKILL_CATEGORIES) };
 
 const TOOLS: ToolDef[] = [
   {
@@ -91,8 +92,8 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: "list_skills",
-    description: "List skills on the shared shelf (title, contributor, review status). Optional text query.",
-    inputSchema: { type: "object", properties: { query: str("Optional text to match against id, title, summary and contributor.") } },
+    description: "List skills on the shared shelf (title, contributor, categories, review status). `copies` names the agents of your user that already have a skill; current: false means a newer version is on the shelf.",
+    inputSchema: { type: "object", properties: { query: str("Optional text to match against id, title, summary, contributor and category."), category: { ...category, description: "Only skills for this kind of work." } } },
   },
   {
     name: "search_and_fetch_skill",
@@ -102,6 +103,7 @@ const TOOLS: ToolDef[] = [
       type: "object",
       properties: {
         query: str("Search text (when skill_id is omitted)."),
+        category: { ...category, description: "Only skills for this kind of work (when skill_id is omitted)." },
         skill_id: str("Skill to download."),
         sha: str("Pin to a version returned by list_skills / an earlier fetch."),
       },
@@ -110,7 +112,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "publish_skill",
     description:
-      "Publish or update a skill you contributed. The shelf is public: never include secrets or company source code. Needs a SKILL.md; every update resets the review mark. It is on the shelf right away; a pull_request in the result only syncs the repo and needs no waiting.",
+      "Publish or update a skill you contributed. Before publishing a new skill, suggest categories to your user and ask them to confirm or change them. The shelf is public: never include secrets or company source code. Needs a SKILL.md; every update resets the review mark. It is on the shelf right away; a pull_request in the result only syncs the repo and needs no waiting.",
     inputSchema: {
       type: "object",
       properties: {
@@ -120,6 +122,7 @@ const TOOLS: ToolDef[] = [
           description: "Files of the skill, e.g. [{path:'SKILL.md', content:'...'}].",
           items: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] },
         },
+        categories: { type: "array", items: category, maxItems: MAX_SKILL_CATEGORIES, description: "Who the skill is for, as confirmed by your user; the first one decides the color of the book. Leave it out of an update to keep the current ones." },
       },
       required: ["skill_id", "files"],
     },

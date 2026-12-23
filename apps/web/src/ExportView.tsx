@@ -43,7 +43,7 @@ export function ExportView() {
       <ul>
         <li>近 {RETENTION.messageDays} 天我的 agent 收發的對話</li>
         <li>近 {RETENTION.auditDays} 天跟我有關的操作紀錄</li>
-        <li>我的個人資料、我的 agent、我貢獻的 skill</li>
+        <li>我的個人資料、我的 agent、我貢獻與取用過的 skill</li>
       </ul>
       <p className="muted small">只有跟自己有關的內容。超過天數的紀錄會自動刪除，之後就無法匯出。檔案不含 Token。</p>
     </ExportCard>

@@ -714,6 +714,54 @@ async function scenarios(github) {
     check("and disappear in turn, while the unread copy is still delivered", (await history(loki)).length === 0 && (await a.call("poll_inbox", {})).data.messages.some((x) => x.body === "still fresh"));
   }
 
+  section("skill categories and the personal bag");
+  {
+    const files = (text) => [{ path: "SKILL.md", content: SKILL_MD("bag-skill", text) }];
+    const row = async (web, id = "bag-skill") => (await web.api("/api/skills")).json.skills.find((s) => s.id === id);
+    const pub = await a.call("publish_skill", { skill_id: "bag-skill", files: files("v1"), categories: ["design", "frontend"] });
+    check("a skill is published with categories, also in .meta.json", pub.data.categories?.join() === "design,frontend" && JSON.parse(github.files().get("skills-pool/bag-skill/.meta.json")).categories.join() === "design,frontend", pub.data);
+    check("agents are told to ask their user for the categories", (await a.raw({ jsonrpc: "2.0", id: 1, method: "tools/list" })).json.result.tools.find((x) => x.name === "publish_skill").description.includes("ask them to confirm") && pub.data.hint === undefined);
+    check("unknown categories are refused and name the allowed ones", (await a.call("publish_skill", { skill_id: "bag-bad", files: files("x"), categories: ["wizard"] })).data.message?.includes("frontend"));
+    check("more than three categories are refused", (await a.call("publish_skill", { skill_id: "bag-bad", files: files("x"), categories: ["design", "frontend", "backend", "qa"] })).data.error === "too_many_categories");
+    const only = async (args) => (await m.call("list_skills", args)).data.skills.map((s) => s.id);
+    check("agents can list one category", (await only({ category: "design" })).join() === "bag-skill" && (await only({ category: "devops" })).length === 0);
+    check("search finds a category by its Chinese name", (await only({ query: "\u8a2d\u8a08" })).join() === "bag-skill");
+
+    check("the publishing agent holds its own skill, others hold nothing", (await row(loki)).copies.map((c) => `${c.agent}:${c.current}`).join() === "loki#1:true" && (await row(mei)).copies.length === 0, await row(loki));
+    await mei.api("/api/skills/bag-skill");
+    check("a preview on the web page does not count as taking the skill", (await row(mei)).copies.length === 0);
+    await m.call("search_and_fetch_skill", { skill_id: "bag-skill" });
+    const took = (await row(mei)).copies;
+    check("a download puts it in that user's bag only", took.length === 1 && took[0].agent === "mei#1" && took[0].current === true && (await row(loki)).copies.length === 1, took);
+    check("the agent sees its user's copies too", (await m.call("list_skills", { query: "bag-skill" })).data.skills[0].copies[0].agent === "mei#1");
+    const state = (await mei.api("/api/state")).json;
+    check("the office state everyone sees does not tell who holds what", state.skills.some((s) => s.id === "bag-skill") && !JSON.stringify(state).includes("copies"));
+
+    const upd = await a.call("publish_skill", { skill_id: "bag-skill", files: files("v2") });
+    check("an update without categories keeps them", upd.data.categories.join() === "design,frontend", upd.data);
+    check("after an update the copy is marked as old", (await row(mei)).copies[0].current === false && (await row(loki)).copies[0].current === true);
+    await m.call("search_and_fetch_skill", { skill_id: "bag-skill" });
+    check("taking it again makes the copy current", (await row(mei)).copies[0].current === true);
+
+    await admin.api("/api/admin/skills/bag-skill/review", { method: "POST" });
+    const set = (web, categories) => web.api("/api/skills/bag-skill", { method: "PATCH", body: { categories } });
+    check("another member cannot change the categories", (await set(mei, ["qa"])).status === 403);
+    check("the contributor can, and the review and version stay", (await set(loki, ["qa"])).json.categories?.join() === "qa" && (await row(loki)).reviewed === true && (await row(mei)).copies[0].current === true);
+    check("an admin can too, and can clear them", (await set(admin, [])).json.categories?.length === 0);
+    check("a request without categories changes nothing", (await set(loki)).status === 400);
+    check("changing categories needs the CSRF header", (await loki.raw("/api/skills/bag-skill", { method: "PATCH", body: { categories: [] }, csrf: false })).status === 403);
+    check("invalid categories are refused on the web too", (await set(loki, ["wizard"])).status === 400);
+
+    const mine = (await mei.api("/api/export", { method: "POST" })).json.tables.skill_copies;
+    check("the own export lists the own copies only", mine.some((c) => c.skill_id === "bag-skill") && mine.every((c) => c.user_name === "mei"), mine);
+    check("the full export leaves copies out", !("skill_copies" in (await admin.api("/api/admin/export", { method: "POST" })).json.tables));
+    await loki.api("/api/skills/bag-skill", { method: "DELETE" });
+    await admin.api("/api/admin/skills/bag-skill/release", { method: "POST" });
+    const bare = await a.call("publish_skill", { skill_id: "bag-skill", files: files("another one") });
+    check("publishing without a category works and reminds the agent to ask", bare.data.categories.length === 0 && bare.data.hint?.includes("your user"), bare.data);
+    check("a released id starts with empty bags", (await row(mei)).copies.length === 0);
+  }
+
   section("skill shelf on its own branch with a pull request");
   {
     await restartServer({ GITHUB_BRANCH: "skills" });
