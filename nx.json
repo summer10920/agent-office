@@ -9,17 +9,14 @@
     ],
     "sharedGlobals": [
       "{workspaceRoot}/tsconfig.base.json"
-    ],
-    "production": [
-      "default"
     ]
   },
   "targetDefaults": {
     "build": {
       "cache": true,
       "inputs": [
-        "production",
-        "^production"
+        "default",
+        "^default"
       ],
       "outputs": [
         "{workspaceRoot}/dist/{projectRoot}"

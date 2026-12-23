@@ -1,11 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
-import { LIMITS, PRESENCE, RETENTION, WATCH, colorOf, type AdminExport, type DataExport, type InboxStatus } from "./config";
+import { LIMITS, PRESENCE, RETENTION, WATCH, colorOf, userOf } from "./config";
+import type { AdminExport, AdminOverview, CreateAgentResponse, DataExport, InboxStatus, MeResponse, RotateAgentResponse, SkillDetail, SkillSummary, Snapshot } from "./config";
 import { GitHubStore } from "./github";
 import { InboxStore, type Msg } from "./inbox";
 import { Registry, RegistryError } from "./registry";
-import { DevSkillStore, SkillError, SkillService } from "./skills";
-import type { SkillStore } from "./skills";
+import { DevSkillStore, SkillError, SkillService, type SkillStore } from "./skills";
 import type { AgentRow, AuthResult, Env, SessionUser, Status, ToolOutcome, TouchKind, TouchResult, UserRow } from "./types";
+import { text } from "./util";
 
 // The single "office". Identity data (users, agents, tokens, allowlist, audit, skill index)
 // and unread messages live in the object's SQLite database (messages also in memory, see
@@ -194,7 +195,7 @@ export class Office extends DurableObject<Env> {
     return this.sessionUserFrom(u);
   }
 
-  async me(userId: string) {
+  async me(userId: string): Promise<Omit<MeResponse, "needs_onboarding"> | null> {
     const u = this.registry.userById(userId);
     if (!u) return null;
     const now = Date.now();
@@ -238,7 +239,7 @@ export class Office extends DurableObject<Env> {
 
   // ---------- web: agents & tokens ----------
 
-  async createAgent(userId: string, n?: number): Promise<Res<{ agent: AgentRow; token: string; expires_at: number }>> {
+  async createAgent(userId: string, n?: number): Promise<Res<CreateAgentResponse>> {
     return this.guard(async () => {
       if (!this.rate(`create:${userId}`, 20, 3600_000)) throw new RegistryError("rate_limited", "too many agents created, try again later");
       return this.registry.createAgent(userId, n);
@@ -251,7 +252,7 @@ export class Office extends DurableObject<Env> {
     return a;
   }
 
-  async rotateAgent(userId: string, agentId: string): Promise<Res<{ token: string; expires_at: number }>> {
+  async rotateAgent(userId: string, agentId: string): Promise<Res<RotateAgentResponse>> {
     return this.guard(async () => {
       this.ownedAgent(userId, agentId);
       const issued = await this.registry.rotateToken(agentId, this.registry.userById(userId)?.user_name ?? userId);
@@ -281,7 +282,7 @@ export class Office extends DurableObject<Env> {
     return u.user_name ?? u.email;
   }
 
-  async adminOverview(adminId: string) {
+  async adminOverview(adminId: string): Promise<Res<AdminOverview>> {
     return this.guard(() => {
       this.requireAdmin(adminId);
       const now = Date.now();
@@ -368,12 +369,12 @@ export class Office extends DurableObject<Env> {
 
   // ---------- web: skills ----------
 
-  async listSkills(query: string) {
+  async listSkills(query: string): Promise<SkillSummary[]> {
     return this.skills.list(query);
   }
 
-  async getSkill(skillId: string, sha?: string) {
-    return this.guard(async () => (await this.skills.fetch(skillId, sha)) as unknown as Record<string, unknown>);
+  async getSkill(skillId: string, sha?: string): Promise<Res<SkillDetail>> {
+    return this.guard(() => this.skills.fetch(skillId, sha));
   }
 
   async deleteSkillWeb(userId: string, skillId: string) {
@@ -455,7 +456,7 @@ export class Office extends DurableObject<Env> {
       case "ack":
         return this.toolAck(ctx.agentId, args);
       case "list_skills":
-        return { data: { skills: this.skills.list(typeof args["query"] === "string" ? (args["query"] as string) : "") } };
+        return { data: { skills: this.skills.list(text(args["query"])) } };
       case "search_and_fetch_skill":
         return this.toolFetchSkill(ctx.agentId, args);
       case "publish_skill":
@@ -473,13 +474,13 @@ export class Office extends DurableObject<Env> {
   }
 
   private toolFetchSkill(agentId: string, args: Record<string, unknown>): Promise<ToolOutcome> | ToolOutcome {
-    const id = typeof args["skill_id"] === "string" ? (args["skill_id"] as string) : "";
+    const id = text(args["skill_id"]);
     if (!id) {
-      const q = typeof args["query"] === "string" ? (args["query"] as string) : "";
+      const q = text(args["query"]);
       return { data: { matches: this.skills.list(q), hint: "Call again with skill_id (and optionally sha) to download the files." } };
     }
     return this.skillOutcome(async () => {
-      const r = await this.skills.fetch(id, typeof args["sha"] === "string" ? (args["sha"] as string) : undefined);
+      const r = await this.skills.fetch(id, text(args["sha"]) || undefined);
       this.pushEvent({ kind: "shelf", from: agentId, to: null, at: Date.now() });
       return r;
     });
@@ -494,14 +495,13 @@ export class Office extends DurableObject<Env> {
   }
 
   private toolDeleteSkill(ctx: { agentId: string; userName: string; isAdmin: boolean }, args: Record<string, unknown>): Promise<ToolOutcome> {
-    const id = typeof args["skill_id"] === "string" ? (args["skill_id"] as string) : "";
+    const id = text(args["skill_id"]);
     // Agents can only delete what their own user contributed; admin takedown is a web action.
     return this.skillOutcome(() => this.skills.remove({ user: ctx.userName, admin: false }, id, ctx.agentId));
   }
 
   private cleanAbout(v: unknown): string | null {
     if (typeof v !== "string") return null;
-    // eslint-disable-next-line no-control-regex
     return v.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, LIMITS.maxAboutChars);
   }
 
@@ -563,13 +563,13 @@ export class Office extends DurableObject<Env> {
   }
 
   private toolListAgents(agentId: string, args: Record<string, unknown>): ToolOutcome {
-    const query = typeof args["query"] === "string" ? (args["query"] as string) : "";
+    const query = text(args["query"]);
     return { data: { directory: this.directory(agentId, query), notice: UNTRUSTED_NOTICE } };
   }
 
   private toolSend(from: string, args: Record<string, unknown>): ToolOutcome {
-    const to = typeof args["to"] === "string" ? (args["to"] as string).trim() : "";
-    const body = typeof args["body"] === "string" ? (args["body"] as string) : "";
+    const to = text(args["to"]).trim();
+    const body = text(args["body"]);
     if (!to) return { data: { error: "missing_to" }, isError: true };
     if (!body.trim()) return { data: { error: "empty_body" }, isError: true };
     if (new TextEncoder().encode(body).length > LIMITS.maxBodyBytes) {
@@ -577,7 +577,6 @@ export class Office extends DurableObject<Env> {
     }
 
     const roster = this.registry.listAgents().map((a) => a.id);
-    const userOf = (id: string) => id.split("#")[0]!;
     const now = Date.now();
     let targetId: string;
 
@@ -613,8 +612,8 @@ export class Office extends DurableObject<Env> {
       id,
       from,
       to: targetId,
-      thread_id: typeof args["thread_id"] === "string" && args["thread_id"] ? (args["thread_id"] as string) : id,
-      reply_to: typeof args["reply_to"] === "string" && args["reply_to"] ? (args["reply_to"] as string) : null,
+      thread_id: text(args["thread_id"]) || id,
+      reply_to: text(args["reply_to"]) || null,
       body,
       sent_at: now,
       expires_at: now + ttl * 1000,
@@ -754,9 +753,9 @@ export class Office extends DurableObject<Env> {
     }
   }
 
-  private sendTo(w: Watcher, text: string): void {
+  private sendTo(w: Watcher, state: string): void {
     try {
-      w.ws.send(text);
+      w.ws.send(state);
     } catch {
       this.dropWatcher(w);
     }
@@ -785,13 +784,13 @@ export class Office extends DurableObject<Env> {
       if (!u || u.disabled) this.dropWatcher(w, 4401, "signed out");
     }
     if (this.watchers.size === 0) return;
-    const text = JSON.stringify(await this.snapshot());
-    for (const w of [...this.watchers]) this.sendTo(w, text);
+    const state = JSON.stringify(await this.snapshot());
+    for (const w of [...this.watchers]) this.sendTo(w, state);
   }
 
   // ---------- 2D view: snapshot ----------
 
-  async snapshot() {
+  async snapshot(): Promise<Snapshot> {
     const now = Date.now();
     this.dropExpired(now);
     const events = this.events.filter((e) => now - e.at < 15_000).map((e) => ({ kind: e.kind, from: e.from, to: e.to, ago_ms: now - e.at }));

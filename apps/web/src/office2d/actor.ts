@@ -124,7 +124,7 @@ export class Actor {
     this.user = a.user;
     this.n = a.n;
     this.colorName = a.color;
-    this.hex = COLOR_HEX[a.color] ?? COLOR_HEX["gray"]!;
+    this.hex = COLOR_HEX[a.color];
     this.look = lookFor(a.user, this.hex);
     this.speed = SPEED * (0.94 + (hash(a.id) % 13) / 100);
     this.status = a.status;

@@ -1,5 +1,6 @@
-// Constants shared by the Worker and the Office Durable Object.
-// Numbers here are initial guesses; tune after Phase 0 measurements.
+// Constants shared by the Worker, the Office Durable Object and the web app.
+
+import type { ColorName } from "./api-types";
 
 export const COLORS = ["red", "orange", "yellow", "green", "blue", "indigo", "purple"] as const;
 
@@ -38,25 +39,17 @@ export const WATCH = {
   maxPerUser: 8,
 } as const;
 
-const AGENT_ID = /^([a-z0-9][a-z0-9-]{1,19})#([1-7])$/;
-
-export function parseAgentId(id: string): { user: string; n: number } | null {
-  const m = AGENT_ID.exec(id);
-  if (!m) return null;
-  return { user: m[1]!, n: Number(m[2]) };
-}
-
 export function userOf(agentId: string): string {
   return agentId.split("#")[0]!;
 }
 
-export function colorOf(agentId: string): string {
-  const parsed = parseAgentId(agentId);
-  return parsed ? COLORS[parsed.n - 1]! : "gray";
+/** The color of an agent id such as "loki#2"; the number picks it. */
+export function colorOf(agentId: string): ColorName {
+  return COLORS[Number(agentId.split("#")[1]) - 1] ?? "gray";
 }
 
 /** Display colors for the 7 agent numbers (used by the 2D view and the web app). */
-export const COLOR_HEX: Record<string, string> = {
+export const COLOR_HEX: Record<ColorName, string> = {
   red: "#e5484d",
   orange: "#f08c3a",
   yellow: "#f2c230",

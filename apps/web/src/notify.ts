@@ -22,7 +22,7 @@ export async function setNotify(on: boolean): Promise<NotifyState> {
   return notifyState();
 }
 
-export interface Waiting {
+interface Waiting {
   id: string;
   unread: number;
   /** sender of the newest message, when known */
@@ -41,7 +41,7 @@ interface Track {
  * Decides from successive snapshots which of `user`'s agents have new messages that they are not picking up themselves.
  * Messages that were already there in the first snapshot are not reported.
  */
-export function unreadTracker(user: string): (s: Snapshot) => { waiting: Waiting[]; cleared: string[] } {
+function unreadTracker(user: string): (s: Snapshot) => { waiting: Waiting[]; cleared: string[] } {
   const tracks = new Map<string, Track>();
   let first = true;
   return (s) => {

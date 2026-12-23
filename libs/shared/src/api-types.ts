@@ -4,11 +4,6 @@
 export type Status = "busy" | "chilling" | "sleeping" | "offline";
 export type ColorName = "red" | "orange" | "yellow" | "green" | "blue" | "indigo" | "purple" | "gray";
 
-export interface ApiErrorBody {
-  error: string;
-  message: string;
-}
-
 export interface ConfigResponse {
   dev_login: boolean;
   google: boolean;

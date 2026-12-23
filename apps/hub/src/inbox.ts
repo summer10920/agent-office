@@ -1,4 +1,5 @@
 import type { ExportMessage } from "./config";
+import { rows } from "./util";
 
 // Unread messages in the Durable Object's SQLite database. The office works on its in-memory copy and writes every
 // change here, so a message sent to someone offline survives the object being evicted or redeployed.
@@ -36,12 +37,11 @@ export class InboxStore {
   /** Every message that has not expired, oldest first. */
   load(now: number): Msg[] {
     this.sql.exec("DELETE FROM messages WHERE expires_at <= ?", now);
-    return this.sql
-      .exec(
-        `SELECT id, from_agent AS "from", to_agent AS "to", thread_id, reply_to, body, sent_at, expires_at, processing_until, deliveries
-         FROM messages ORDER BY seq`,
-      )
-      .toArray() as unknown as Msg[];
+    return rows<Msg>(
+      this.sql,
+      `SELECT id, from_agent AS "from", to_agent AS "to", thread_id, reply_to, body, sent_at, expires_at, processing_until, deliveries
+       FROM messages ORDER BY seq`,
+    );
   }
 
   private purgeLog(): void {
@@ -52,13 +52,12 @@ export class InboxStore {
   history(userName: string): ExportMessage[] {
     this.purgeLog();
     const mine = `${userName}#%`; // user names hold no LIKE wildcards
-    return this.sql
-      .exec(
-        `SELECT id, from_agent AS "from", to_agent AS "to", thread_id, reply_to, body, sent_at
-         FROM message_log WHERE from_agent LIKE ? OR to_agent LIKE ? ORDER BY sent_at, rowid`,
-        mine, mine,
-      )
-      .toArray() as unknown as ExportMessage[];
+    return rows<ExportMessage>(
+      this.sql,
+      `SELECT id, from_agent AS "from", to_agent AS "to", thread_id, reply_to, body, sent_at
+       FROM message_log WHERE from_agent LIKE ? OR to_agent LIKE ? ORDER BY sent_at, rowid`,
+      mine, mine,
+    );
   }
 
   add(m: Msg): void {

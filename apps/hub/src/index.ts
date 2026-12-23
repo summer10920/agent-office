@@ -1,12 +1,10 @@
 import { handleApi } from "./api";
 import { handleAuth } from "./auth";
+import { json, officeOf } from "./http";
 import { handleMcp } from "./mcp";
 import type { Env } from "./types";
 
 export { Office } from "./office";
-
-const jsonResponse = (data: unknown, status: number) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
 
 function bearer(request: Request): string | null {
   const m = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "");
@@ -26,7 +24,7 @@ function hardened(res: Response): Response {
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
-  const office = env.OFFICE.get(env.OFFICE.idFromName("office"));
+  const office = officeOf(env);
 
   if (path === "/health") return Response.json({ ok: true });
 
@@ -36,11 +34,11 @@ async function route(request: Request, env: Env): Promise<Response> {
 
   if (path === "/mcp") {
     const token = bearer(request);
-    if (!token) return jsonResponse({ error: "unauthorized" }, 401);
+    if (!token) return json({ error: "unauthorized" }, 401);
     const auth = await office.authenticateToken(token);
     if (!auth.ok) {
       const error = auth.reason === "unknown" ? "unauthorized" : `token_${auth.reason}`;
-      return jsonResponse({ error, message: "This token is not valid (destroyed, expired or never issued). Create a new one on the web page." }, 401);
+      return json({ error, message: "This token is not valid (destroyed, expired or never issued). Create a new one on the web page." }, 401);
     }
     return handleMcp(request, env, auth.agentId);
   }

@@ -1,12 +1,11 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { COLOR_HEX } from "@agent-office/shared";
-import type { ColorName, Status } from "@agent-office/shared";
+import { COLOR_HEX, type ColorName, type Status } from "@agent-office/shared";
 import { STATUS_ZH } from "./api";
 
 export function AgentTag({ id, n, color, status }: { id: string; n: number; color: ColorName; status?: Status }) {
   return (
     <span className="agent-tag">
-      <span className="dot" style={{ background: COLOR_HEX[color] ?? "#888" }} aria-hidden="true" />
+      <span className="dot" style={{ background: COLOR_HEX[color] }} aria-hidden="true" />
       <strong>{id}</strong>
       <span className="muted">#{n}</span>
       {status && <StatusChip status={status} />}
@@ -14,7 +13,7 @@ export function AgentTag({ id, n, color, status }: { id: string; n: number; colo
   );
 }
 
-export function StatusChip({ status }: { status: Status }) {
+function StatusChip({ status }: { status: Status }) {
   return <span className={`chip st-${status}`}>{STATUS_ZH[status]}</span>;
 }
 

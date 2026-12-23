@@ -1,5 +1,7 @@
 import { LIMITS, RETENTION } from "./config";
+import { officeOf } from "./http";
 import type { Env, ToolOutcome } from "./types";
+import { text } from "./util";
 
 // Minimal MCP "Streamable HTTP" server: every POST gets a single JSON response
 // (no SSE stream). That is enough for tool-only servers and keeps the Worker simple.
@@ -23,7 +25,7 @@ interface ToolDef {
 
 const str = (description: string) => ({ type: "string", description });
 
-export const TOOLS: ToolDef[] = [
+const TOOLS: ToolDef[] = [
   {
     name: "register_agent",
     description:
@@ -148,7 +150,7 @@ export async function handleMcp(request: Request, env: Env, agentId: string): Pr
   // Browsers must never talk to the MCP endpoint (also blocks DNS-rebinding style abuse).
   if (request.headers.get("origin")) return new Response("Forbidden", { status: 403 });
 
-  const office = env.OFFICE.get(env.OFFICE.idFromName("office"));
+  const office = officeOf(env);
   const sessionHeader = request.headers.get("mcp-session-id");
 
   if (request.method === "DELETE") {
@@ -187,10 +189,10 @@ export async function handleMcp(request: Request, env: Env, agentId: string): Pr
 
     if (method === "initialize") {
       const clientInfo = (params["clientInfo"] ?? {}) as Json;
-      const clientName = typeof clientInfo["name"] === "string" ? (clientInfo["name"] as string) : null;
+      const clientName = text(clientInfo["name"]) || null;
       const { sessionId } = await office.startSession(agentId, clientName);
       headers.set("mcp-session-id", sessionId);
-      const asked = typeof params["protocolVersion"] === "string" ? (params["protocolVersion"] as string) : "";
+      const asked = text(params["protocolVersion"]);
       responses.push(
         rpcResult(msg.id, {
           protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
@@ -221,7 +223,7 @@ export async function handleMcp(request: Request, env: Env, agentId: string): Pr
         responses.push(rpcResult(msg.id, { tools: TOOLS }));
         break;
       case "tools/call": {
-        const name = typeof params["name"] === "string" ? (params["name"] as string) : "";
+        const name = text(params["name"]);
         if (!TOOLS.some((t) => t.name === name)) {
           responses.push(rpcError(msg.id, -32602, `Unknown tool: ${name}`));
           break;
@@ -242,7 +244,5 @@ export async function handleMcp(request: Request, env: Env, agentId: string): Pr
   }
 
   if (responses.length === 0) return new Response(null, { status: 202, headers });
-  headers.set("content-type", "application/json");
-  const body = Array.isArray(payload) ? responses : responses[0];
-  return new Response(JSON.stringify(body), { status: 200, headers });
+  return Response.json(Array.isArray(payload) ? responses : responses[0], { headers });
 }

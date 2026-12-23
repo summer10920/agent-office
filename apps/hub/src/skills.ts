@@ -1,10 +1,11 @@
 import type { SkillFile } from "./types";
+import { hex, rows } from "./util";
 
 // Skill shelf rules: ownership, tombstones, validation, secret scan,
 // "unreviewed" marks and sha pinning. File storage is pluggable (GitHub or the DO's SQLite).
 
-export const SKILL_ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
-export const SKILL_LIMITS = { maxFiles: 12, maxFileBytes: 64 * 1024, maxTotalBytes: 256 * 1024 } as const;
+const SKILL_ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
+const SKILL_LIMITS = { maxFiles: 12, maxFileBytes: 64 * 1024, maxTotalBytes: 256 * 1024 } as const;
 const ALLOWED_EXT = new Set(["md", "txt", "json", "yaml", "yml", "toml", "csv", "py", "sh", "js", "ts"]);
 const SCRIPT_EXT = new Set(["py", "sh", "js", "ts"]);
 const META_PATH = ".meta.json";
@@ -38,21 +39,21 @@ const SECRET_PATTERNS: [string, RegExp][] = [
   ["hard-coded credential", /\b(?:api[_-]?key|secret|password|passwd|token)\b\s*[:=]\s*["'][^"'\s]{12,}["']/i],
 ];
 
-export function scanSecrets(files: SkillFile[]): { path: string; kind: string } | null {
+function scanSecrets(files: SkillFile[]): { path: string; kind: string } | null {
   for (const f of files) {
     for (const [kind, re] of SECRET_PATTERNS) if (re.test(f.content)) return { path: f.path, kind };
   }
   return null;
 }
 
-export interface ValidSkill {
+interface ValidSkill {
   files: SkillFile[];
   title: string;
   summary: string;
   hasScripts: boolean;
 }
 
-export function validateSkill(skillId: unknown, filesIn: unknown): ValidSkill & { skillId: string } {
+function validateSkill(skillId: unknown, filesIn: unknown): ValidSkill & { skillId: string } {
   if (typeof skillId !== "string" || !SKILL_ID_RE.test(skillId)) {
     throw new SkillError("invalid_skill_id", "skill_id must be 2-40 chars: a-z, 0-9, hyphen, starting with a letter or digit");
   }
@@ -194,7 +195,7 @@ export class SkillService {
   }
 
   private all<T>(q: string, ...b: unknown[]): T[] {
-    return this.sql.exec(q, ...b).toArray() as unknown as T[];
+    return rows<T>(this.sql, q, ...b);
   }
   private row(id: string): SkillRow | null {
     return this.all<SkillRow>("SELECT * FROM skills WHERE id = ?", id)[0] ?? null;
@@ -345,7 +346,7 @@ export class DevSkillStore implements SkillStore {
   }
 
   async get(skillId: string, sha?: string) {
-    const files = this.sql.exec("SELECT path, content FROM skill_files WHERE skill_id = ? ORDER BY path", skillId).toArray() as unknown as SkillFile[];
+    const files = rows<SkillFile>(this.sql, "SELECT path, content FROM skill_files WHERE skill_id = ? ORDER BY path", skillId);
     if (files.length === 0) return null;
     const current = await contentSha(files);
     if (sha && sha !== current) return null; // the dev store only keeps the latest version
@@ -360,5 +361,5 @@ export class DevSkillStore implements SkillStore {
 async function contentSha(files: SkillFile[]): Promise<string> {
   const sorted = [...files].sort((a, b) => a.path.localeCompare(b.path));
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(sorted)));
-  return [...new Uint8Array(buf)].slice(0, 6).map((b) => b.toString(16).padStart(2, "0")).join("");
+  return hex(buf.slice(0, 6));
 }

@@ -1,11 +1,10 @@
 import { readSessionUserId } from "./auth";
+import { csrfOk, json, officeOf } from "./http";
 import type { Res } from "./office";
-import type { Env, SessionUser } from "./types";
+import type { Env } from "./types";
+import { text } from "./util";
 
 // JSON API used by the web pages (session cookie). Mutations need the x-ao-csrf header.
-
-const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
 const err = (status: number, error: string, message = error) => json({ error, message }, status);
 
@@ -32,17 +31,9 @@ async function body(request: Request): Promise<Record<string, unknown>> {
   }
 }
 
-const str = (v: unknown) => (typeof v === "string" ? v : "");
-
-export async function sessionUser(request: Request, env: Env): Promise<SessionUser | null> {
-  const uid = await readSessionUserId(request, env);
-  if (!uid) return null;
-  return env.OFFICE.get(env.OFFICE.idFromName("office")).sessionUser(uid);
-}
-
 /** Handles /api/*. `bearerAgent` is set when the request carried a valid agent token. */
 export async function handleApi(request: Request, env: Env, url: URL, bearerAgent: string | null): Promise<Response> {
-  const office = env.OFFICE.get(env.OFFICE.idFromName("office"));
+  const office = officeOf(env);
   const path = url.pathname;
   const method = request.method;
 
@@ -50,13 +41,10 @@ export async function handleApi(request: Request, env: Env, url: URL, bearerAgen
     return json({ dev_login: env.DEV_LOGIN === "1", google: !!env.GOOGLE_CLIENT_ID });
   }
 
-  // CSRF: browsers cannot add a custom header cross-site without a CORS preflight, which we never grant.
-  if (method !== "GET" && method !== "HEAD") {
-    const origin = request.headers.get("origin");
-    if (request.headers.get("x-ao-csrf") !== "1" || (origin && origin !== url.origin)) return err(403, "csrf", "missing or invalid CSRF header");
-  }
+  if (method !== "GET" && method !== "HEAD" && !csrfOk(request, url)) return err(403, "csrf", "missing or invalid CSRF header");
 
-  const user = await sessionUser(request, env);
+  const uid = await readSessionUserId(request, env);
+  const user = uid ? await office.sessionUser(uid) : null;
 
   if (path === "/api/state" && method === "GET") {
     if (!user && !bearerAgent) return err(401, "unauthorized");
@@ -80,11 +68,11 @@ export async function handleApi(request: Request, env: Env, url: URL, bearerAgen
   }
   if (path === "/api/me/onboard" && method === "POST") {
     const b = await body(request);
-    return fromRes(await office.onboard(user.id, str(b["user_name"]), str(b["role"]), str(b["duty"])));
+    return fromRes(await office.onboard(user.id, text(b["user_name"]), text(b["role"]), text(b["duty"])));
   }
   if (path === "/api/me/profile" && method === "POST") {
     const b = await body(request);
-    return fromRes(await office.updateProfile(user.id, str(b["role"]), str(b["duty"])));
+    return fromRes(await office.updateProfile(user.id, text(b["role"]), text(b["duty"])));
   }
 
   // POST although it only reads: it is audited, and the CSRF check then covers it.
@@ -115,7 +103,7 @@ export async function handleApi(request: Request, env: Env, url: URL, bearerAgen
     if (path === "/api/admin/overview" && method === "GET") return fromRes(await office.adminOverview(user.id));
     // POST for the same reason as /api/export.
     if (path === "/api/admin/export" && method === "POST") return fromRes(await office.adminExport(user.id));
-    if (path === "/api/admin/allowlist" && method === "POST") return fromRes(await office.adminAllowAdd(user.id, str((await body(request))["email"])), 201);
+    if (path === "/api/admin/allowlist" && method === "POST") return fromRes(await office.adminAllowAdd(user.id, text((await body(request))["email"])), 201);
     if (path === "/api/admin/allowlist" && method === "DELETE") return fromRes(await office.adminAllowRemove(user.id, url.searchParams.get("email") ?? ""));
     const m = /^\/api\/admin\/(agents|users|skills)\/([^/]+)\/(revoke|disable|review|release)$/.exec(path);
     if (m && method === "POST") {

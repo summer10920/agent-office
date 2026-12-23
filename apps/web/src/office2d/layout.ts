@@ -3,7 +3,7 @@
 // ZONE MAP
 //  TOP wall      : windows | server rack (top-left, against the wall) | taller bookshelf | elevator + punch clock | clock top-right
 //  TOP-RIGHT     : pantry (coffee, microwave, vending, fridge) on tiles, team board above
-//  TOP-RIGHT wall: black team board (counts + recent facts) is also the interactive "team" hotspot (id "meeting")
+//  TOP-RIGHT wall: black team board (counts + recent facts) is also the hotspot "board" (team directory)
 //  CENTER        : work zone, four big six-seat tables on a 2x2 grid (px 22/102, py 56/116), 14px aisles between them
 //  LEFT strip    : open walkway (aisle x=12)
 //  BOTTOM-LEFT   : supply corner along the bottom wall (water cooler, printer, filing cabinets, recycling bin);
@@ -65,7 +65,7 @@ export const PODS: Pod[] = [
 ];
 /** L-shaped sectional: long side facing the TV, short return on the right */
 export const SOFA_A = { x: 226, feet: 182, w: 84 };
-export const SOFA_SEAT_X = [236, 250, 264, 280];
+const SOFA_SEAT_X = [236, 250, 264, 280];
 export const RACK = { x: 8, y: 16, w: 20, h: 32 };
 
 export const ELEVATOR = { x: 162, w: 28, top: 10, bottom: 46 };
@@ -112,7 +112,7 @@ export const CHAT_SPOTS: Spot[] = [spot(240, 76, "d"), spot(206, 129, "d"), spot
 export const WANDER_NODES: string[] = [
   nid(12, 104),
   nid(12, 159),
-  nid(66, 104),
+  nid(55, 104),
   nid(118, 159),
   nid(94, 169),
   nid(158, 169),
@@ -192,7 +192,7 @@ function buildLayout(): Layout {
   hline(50, [12, 18, 44, 88, 95, 106, 118, 132, 141, 176, 180, 190, 198, ...topX[50]!]);
   hline(104, [12, 95, 180, 190, ...topX[104]!]);
   hline(159, [12, 95, 118, 141, 180, 190, 206, 222, 236, 250, 264, 280, 299, 313, ...topX[159]!]);
-  hline(169, [94, 118, 126, 158, 190]);
+  hline(169, [62, 94, 118, 126, 158, 190]);
   hline(129, [190, 206, 222, 236, 250, 264, 280, 299, 313]);
   hline(192, [190, 206, 222, 240, 262, 280, 294, 306, 313]);
   vline(12, [50, 104, 159]);

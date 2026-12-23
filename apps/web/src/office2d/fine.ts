@@ -8,7 +8,7 @@ type Ctx = CanvasRenderingContext2D;
 export const snap = (v: number): number => Math.round(v * RES) / RES;
 
 /** Scale2x: doubles `src` (w x h) into a new array, rounding corners without inventing colours. */
-export function scale2x<T, A extends { [i: number]: T; length: number }>(src: A, w: number, h: number, dst: A): A {
+function scale2x<T, A extends { [i: number]: T; length: number }>(src: A, w: number, h: number, dst: A): A {
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = y * w + x;

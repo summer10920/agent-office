@@ -1,6 +1,6 @@
 // Standalone dev harness for the 2D engine (not part of the production build).
 // http://localhost:5174/src/office2d/harness.html?hour=22&auto=0&n=9
-import type { ColorName, Snapshot, SnapshotAgent, SnapshotEvent, Status } from "@agent-office/shared";
+import type { Snapshot, SnapshotAgent, SnapshotEvent, Status } from "@agent-office/shared";
 import { COLORS } from "@agent-office/shared";
 import { Office2D } from "./engine";
 
@@ -49,7 +49,7 @@ for (const [user, cnt] of USERS) {
       id: `${user}#${n}`,
       user,
       n,
-      color: COLORS[n - 1] as ColorName,
+      color: COLORS[n - 1]!,
       status: STATUSES[k % 3]!,
       about: null,
       about_updated_at: null,

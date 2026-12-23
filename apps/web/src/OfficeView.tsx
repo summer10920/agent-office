@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Snapshot } from "@agent-office/shared";
+import { COLOR_HEX, type Snapshot } from "@agent-office/shared";
 import { errMsg } from "./api";
 import { notifier, notifyState } from "./notify";
 import { watchState } from "./watch";
 import { useApp } from "./ctx";
-import { COLOR_HEX } from "@agent-office/shared";
+import { useEdgePan } from "./useEdgePan";
+import { PLACES, windowTitle, type WinId } from "./places";
 import { Office2D } from "./office2d/engine";
 import { GameWindow } from "./GameWindow";
 import { AgentCard } from "./AgentCard";
@@ -15,8 +16,6 @@ import { TeamView } from "./TeamView";
 import { RulesView } from "./RulesView";
 import { ArchiveView, ExportView } from "./ExportView";
 
-type WinId = "skills" | "agents" | "team" | "admin" | "rules" | "export" | "archive";
-const TITLES: Record<WinId, string> = { skills: "書櫃", agents: "我的 agent", team: "團隊", admin: "管理（伺服器機櫃）", rules: "辦公室說明", export: "影印機：匯出對話紀錄", archive: "檔案櫃：全站匯出" };
 const HINT_KEY = "ao-hint-dismissed";
 
 export function OfficeView({ onLogout }: { onLogout: () => void }) {
@@ -34,7 +33,7 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
   const [hint, setHint] = useState(() => localStorage.getItem(HINT_KEY) !== "1");
 
   const openWin = useCallback((id: WinId) => {
-    if ((id === "admin" || id === "archive") && !user.is_admin) return;
+    if (!user.is_admin && PLACES.find((p) => p.win === id)?.adminOnly) return;
     setWin(id);
   }, [user.is_admin]);
   const openRef = useRef(openWin);
@@ -46,7 +45,10 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
     const stage = stageRef.current!;
     const engine = new Office2D(canvas, {
       onSelect: (id) => setSelected(id),
-      ...hotspotOptions((id) => openRef.current(id)),
+      onHotspot: (hot) => {
+        const place = PLACES.find((p) => p.hot === hot);
+        if (place) openRef.current(place.win);
+      },
     });
     engine.exactFit = true;
     engineRef.current = engine;
@@ -95,7 +97,14 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
 
   // Hotspot labels follow the user and the shelf contents.
   useEffect(() => {
-    applyHotspots(engineRef.current, user.is_admin, snap?.skills.filter((s) => !s.reviewed).length ?? 0);
+    const unreviewed = snap?.skills.filter((s) => !s.reviewed).length ?? 0;
+    for (const p of PLACES) {
+      engineRef.current?.setHotspot(p.hot, {
+        label: `${p.name}（${p.purpose}）`,
+        enabled: user.is_admin || !p.adminOnly,
+        badge: p.win === "skills" && unreviewed > 0 ? unreviewed : undefined,
+      });
+    }
   }, [user.is_admin, snap?.skills]);
 
   // Live state: pushed over a WebSocket, polled while that is down.
@@ -133,63 +142,12 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
   const agent = snap?.agents.find((a) => a.id === selected) ?? null;
   const person = agent ? snap?.people.find((p) => p.user === agent.user) : undefined;
 
-  const entries: { id: WinId; key: string; label: string }[] = [
-    { id: "skills", key: "B", label: "書櫃（B）" },
-    { id: "agents", key: "P", label: "打卡機：我的 agent（P）" },
-    { id: "team", key: "M", label: "黑板：團隊（M）" },
-    { id: "export", key: "E", label: "影印機：匯出對話紀錄（E）" },
-    ...(user.is_admin ? [{ id: "admin" as WinId, key: "S", label: "機房：管理（S）" }, { id: "archive" as WinId, key: "A", label: "檔案櫃：全站匯出（A）" }] : []),
-  ];
+  const places = PLACES.filter((p) => user.is_admin || !p.adminOnly);
+  const keys = places.map((p) => p.key).join("、");
   const [badgeOpen, setBadgeOpen] = useState(false);
-  const avatar = COLOR_HEX[me.agents[0]?.color ?? "gray"] ?? "#888";
+  const avatar = COLOR_HEX[me.agents[0]?.color ?? "gray"];
 
-  // Move the mouse to the left/right border of the screen to pan the office (arrow keys work too).
-  const winOpenRef = useRef(false);
-  winOpenRef.current = win !== null;
-  useEffect(() => {
-    const stage = stageRef.current!;
-    const sc = scrollRef.current!;
-    const EDGE = 90; // px from the border that starts scrolling
-    const MAX_SPEED = 900; // px per second at the very border
-    let vx = 0;
-    let raf = 0;
-    let last = 0;
-    const loop = (t: number) => {
-      const dt = Math.min(0.05, (t - last) / 1000);
-      last = t;
-      if (vx !== 0) sc.scrollLeft += vx * dt;
-      raf = vx !== 0 ? requestAnimationFrame(loop) : 0;
-    };
-    const onMove = (e: PointerEvent) => {
-      if (e.pointerType !== "mouse" || winOpenRef.current) { vx = 0; return; }
-      const r = stage.getBoundingClientRect();
-      const x = e.clientX - r.left;
-      let v = 0;
-      if (x < EDGE) v = -MAX_SPEED * Math.pow(Math.max(0, 1 - x / EDGE), 1.5);
-      else if (x > r.width - EDGE) v = MAX_SPEED * Math.pow(Math.max(0, 1 - (r.width - x) / EDGE), 1.5);
-      vx = v;
-      if (v !== 0 && !raf) { last = performance.now(); raf = requestAnimationFrame(loop); }
-    };
-    const stop = () => { vx = 0; };
-    const onKey = (e: KeyboardEvent) => {
-      if (winOpenRef.current || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-      const t = e.target as HTMLElement | null;
-      if (t && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(t.tagName)) return;
-      sc.scrollBy({ left: e.key === "ArrowLeft" ? -160 : 160, behavior: "smooth" });
-    };
-    stage.addEventListener("pointermove", onMove);
-    stage.addEventListener("pointerleave", stop);
-    window.addEventListener("blur", stop);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      stage.removeEventListener("pointermove", onMove);
-      stage.removeEventListener("pointerleave", stop);
-      window.removeEventListener("blur", stop);
-      document.removeEventListener("keydown", onKey);
-      if (raf) cancelAnimationFrame(raf);
-    };
-  }, []);
+  useEdgePan(stageRef, scrollRef, win !== null);
 
   // Stage keyboard shortcuts.
   useEffect(() => {
@@ -201,8 +159,8 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
       if (document.querySelector("dialog[open]")) return;
       if (e.key === "?") { e.preventDefault(); openWin("rules"); return; }
       if (e.shiftKey) return;
-      const hit = entries.find((x) => x.key.toLowerCase() === e.key.toLowerCase());
-      if (hit) { e.preventDefault(); openWin(hit.id); }
+      const hit = places.find((p) => p.key.toLowerCase() === e.key.toLowerCase());
+      if (hit) { e.preventDefault(); openWin(hit.win); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -212,7 +170,7 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
     <div className="stage" ref={stageRef}>
       <div className="stage-scroll" ref={scrollRef}>
         <div className="stage-world">
-          <canvas ref={canvasRef} className="stage-canvas" aria-label="2D 辦公室畫面。可用 Tab 鍵叫出功能按鈕，或按 B、P、M、E、S；左右方向鍵或滑鼠移到畫面邊緣可平移。" />
+          <canvas ref={canvasRef} className="stage-canvas" aria-label={`2D 辦公室畫面。可用 Tab 鍵叫出功能按鈕，或按 ${keys}；左右方向鍵或滑鼠移到畫面邊緣可平移。`} />
         </div>
       </div>
       {edges.left && <div className="edge-hint edge-left" aria-hidden="true"><span>◀</span></div>}
@@ -220,8 +178,8 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
 
       <button className="hud hud-left px plate" onClick={() => openWin("rules")} aria-label="AGENT OFFICE：開啟辦公室說明（快捷鍵 ?）"><span className="logo" aria-hidden="true">■</span> AGENT OFFICE <span className="plate-hint" aria-hidden="true">?</span></button>
       <ul className="sr-nav px" aria-label="辦公室功能">
-        {entries.map((d) => (
-          <li key={d.id}><button onClick={() => openWin(d.id)}>{d.label}</button></li>
+        {places.map((p) => (
+          <li key={p.win}><button onClick={() => openWin(p.win)}>{windowTitle(p.win)}（{p.key}）</button></li>
         ))}
       </ul>
 
@@ -242,14 +200,14 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
       {hint && (
         <div className="hud-bottom">
           <div className="hint px" role="note">
-            <span>點選場景裡的書櫃、打卡機、黑板、影印機或角色（鍵盤：B / P / M / E / S，? 看說明）</span>
+            <span>點選場景裡的{places.map((p) => p.name).join("、")}或角色（鍵盤：{keys}，? 看說明）</span>
             <button className="btn-px" onClick={dismissHint} aria-label="關閉提示">X</button>
           </div>
         </div>
       )}
 
       {win && (
-        <GameWindow title={TITLES[win]} wide={win === "skills"} onClose={() => setWin(null)}>
+        <GameWindow title={windowTitle(win)} wide={win === "skills"} onClose={() => setWin(null)}>
           {win === "skills" && <SkillsView />}
           {win === "agents" && <AgentsView />}
           {win === "admin" && user.is_admin && <AdminView />}
@@ -261,23 +219,4 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
       )}
     </div>
   );
-}
-
-// ---- hotspot wiring (engine contract) ----
-type Hot = "shelf" | "kiosk" | "server" | "meeting" | "printer" | "archive";
-const HOT_WIN: Record<Hot, WinId> = { shelf: "skills", kiosk: "agents", meeting: "team", server: "admin", printer: "export", archive: "archive" };
-
-function hotspotOptions(open: (id: WinId) => void) {
-  return { onHotspot: (id: string) => { const w = HOT_WIN[id as Hot]; if (w) open(w); } };
-}
-
-function applyHotspots(engine: Office2D | null, admin: boolean, unreviewed: number) {
-  (engine as unknown as { setHotspots(s: Partial<Record<Hot, { label: string; enabled: boolean; badge?: number }>>): void } | null)?.setHotspots({
-    shelf: { label: "書櫃", enabled: true, badge: unreviewed || undefined },
-    kiosk: { label: "打卡機（我的 agent）", enabled: true },
-    meeting: { label: "團隊（黑板）", enabled: true },
-    server: { label: "機房（管理）", enabled: admin },
-    printer: { label: "影印機（匯出對話紀錄）", enabled: true },
-    archive: { label: "檔案櫃（全站匯出）", enabled: admin },
-  });
 }

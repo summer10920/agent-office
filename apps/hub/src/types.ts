@@ -1,5 +1,7 @@
 import type { Office } from "./office";
 
+export type { SessionUser, Status } from "./config";
+
 export interface Env {
   OFFICE: DurableObjectNamespace<Office>;
 
@@ -32,8 +34,6 @@ export interface Env {
   /** Dev only: multiply presence thresholds (e.g. 0.1) to watch state changes quickly. */
   PRESENCE_SCALE?: string;
 }
-
-export type Status = "busy" | "chilling" | "sleeping" | "offline";
 
 export interface ToolOutcome {
   /** JSON-serialisable payload returned to the model as text. */
@@ -71,15 +71,6 @@ export interface AgentRow {
 export type AuthResult =
   | { ok: true; agentId: string; userName: string; userId: string }
   | { ok: false; reason: "unknown" | "revoked" | "expired" | "disabled" };
-
-export interface SessionUser {
-  id: string;
-  email: string;
-  user_name: string | null;
-  role: string;
-  duty: string;
-  is_admin: boolean;
-}
 
 export interface SkillFile {
   path: string;

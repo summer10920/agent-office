@@ -1,23 +1,18 @@
 import { RETENTION, type AdminExport, type DataExport, type ExportRow } from "./config";
 import type { AgentRow, AuthResult, UserRow } from "./types";
+import { hex, rows } from "./util";
 
 // Identity data for the office, stored in the Durable Object's SQLite database:
 // allowlist, users, agents, tokens, audit events and the skill index.
 
-export const USER_NAME_RE = /^[a-z0-9][a-z0-9-]{1,19}$/;
+const USER_NAME_RE = /^[a-z0-9][a-z0-9-]{1,19}$/;
 const RESERVED_NAMES = new Set(["admin", "system", "office", "root", "agent", "agents", "all", "everyone", "me"]);
 const TOKEN_TTL_MS = 90 * 24 * 3600 * 1000;
 const AUDIT_RETENTION_MS = RETENTION.auditDays * 24 * 3600 * 1000;
 
-export async function sha256Hex(text: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
+const sha256Hex = async (s: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
 
-function newToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(24));
-  return "ao_" + [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
+const newToken = () => "ao_" + hex(crypto.getRandomValues(new Uint8Array(24)));
 
 export class RegistryError extends Error {
   constructor(public code: string, message?: string) {
@@ -40,7 +35,7 @@ export class Registry {
   }
 
   private all<T>(query: string, ...bindings: unknown[]): T[] {
-    return this.sql.exec(query, ...bindings).toArray() as unknown as T[];
+    return rows<T>(this.sql, query, ...bindings);
   }
   private one<T>(query: string, ...bindings: unknown[]): T | null {
     return this.all<T>(query, ...bindings)[0] ?? null;

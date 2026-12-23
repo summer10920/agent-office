@@ -418,7 +418,7 @@ function drawDeskFront(ctx: Ctx, d: Desk): void {
   rect(ctx, x0 - 1, ry + 8, w + 2, 1, "#7ea4bd");
 }
 
-export function drawDeskStatic(ctx: Ctx, d: Desk, r: () => number): void {
+function drawDeskStatic(ctx: Ctx, d: Desk, r: () => number): void {
   const { cx, ry, w } = d;
   const x0 = cx - w / 2;
   const k = r();
@@ -643,7 +643,7 @@ function drawLoungeStatic(ctx: Ctx): void {
   }
 }
 
-export const LAMPS: [number, number][] = [
+const LAMPS: [number, number][] = [
   [219, 125],
   [310, 127],
   [201, 190],

@@ -2,10 +2,10 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])';
 
-/** Pixel-framed window centered over the stage. Traps focus, closes on Escape / backdrop click, restores focus. */
 // Stack of open windows: only the top one reacts to Escape / Tab.
 const stack: symbol[] = [];
 
+/** Pixel-framed window centered over the stage. Traps focus, closes on Escape / backdrop click, restores focus. */
 export function GameWindow({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
   const idRef = useRef(Symbol("win"));
   useEffect(() => {

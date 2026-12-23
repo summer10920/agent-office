@@ -1,3 +1,4 @@
+import { csrfOk, json, officeOf } from "./http";
 import type { Env } from "./types";
 
 // Browser login: Google OIDC (or a dev-only shortcut) -> signed session cookie.
@@ -25,14 +26,14 @@ async function hmacKey(secret: string, usage: ("sign" | "verify")[]): Promise<Cr
   return crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, usage);
 }
 
-export async function signSession(env: Env, uid: string): Promise<string> {
+async function signSession(env: Env, uid: string): Promise<string> {
   if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 16) throw new Error("SESSION_SECRET must be set (16+ chars)");
   const payload = b64url(enc.encode(JSON.stringify({ uid, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_S })));
   const sig = await crypto.subtle.sign("HMAC", await hmacKey(env.SESSION_SECRET, ["sign"]), enc.encode(payload));
   return `${payload}.${b64url(new Uint8Array(sig))}`;
 }
 
-export function getCookie(request: Request, name: string): string | null {
+function getCookie(request: Request, name: string): string | null {
   const header = request.headers.get("cookie") ?? "";
   for (const part of header.split(";")) {
     const [k, ...v] = part.trim().split("=");
@@ -69,8 +70,7 @@ function redirect(location: string, cookies: string[] = []): Response {
 }
 
 async function finishLogin(env: Env, url: URL, sub: string, email: string, extraCookies: string[] = []): Promise<Response> {
-  const office = env.OFFICE.get(env.OFFICE.idFromName("office"));
-  const r = await office.login(sub, email);
+  const r = await officeOf(env).login(sub, email);
   if (r.status !== "ok") return redirect(`/?login=${r.status}`, extraCookies);
   const session = await signSession(env, r.userId);
   return redirect("/", [...extraCookies, cookie(SESSION_COOKIE, session, url, SESSION_TTL_S)]);
@@ -87,11 +87,8 @@ export async function handleAuth(request: Request, env: Env, url: URL): Promise<
   const path = url.pathname;
 
   if (path === "/auth/logout" && request.method === "POST") {
-    const origin = request.headers.get("origin");
-    if (request.headers.get("x-ao-csrf") !== "1" || (origin && origin !== url.origin)) return new Response("csrf", { status: 403 });
-    return new Response(JSON.stringify({ ok: true }), {
-      headers: { "content-type": "application/json", "set-cookie": cookie(SESSION_COOKIE, "", url, 0) },
-    });
+    if (!csrfOk(request, url)) return new Response("csrf", { status: 403 });
+    return json({ ok: true }, 200, { "set-cookie": cookie(SESSION_COOKIE, "", url, 0) });
   }
 
   if (path === "/auth/dev" && request.method === "GET") {

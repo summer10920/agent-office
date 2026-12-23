@@ -25,13 +25,12 @@ import {
 import { RES, refine, snap } from "./fine";
 import { placeLabels, type Block } from "./labels";
 import { BOARD, H, LAYOUT, PUNCH_CLOCK, RACK, SHELF, SOFA_A, W, nodePos, type Desk } from "./layout";
-import { drawBook, drawBubble, drawChar, drawChip, drawEnvelope, drawNote, drawUnread, drawZs } from "./sprite";
-import { hash as hashStr } from "./sprite";
+import { drawBook, drawBubble, drawChar, drawChip, drawEnvelope, drawNote, drawUnread, drawZs, hash as hashStr } from "./sprite";
 import { Cat, Vacuum, type PetWorld } from "./pets";
 
-// CONTRACT between the React app and the 2D engine; class name, constructor and these four methods are stable.
+// The React app drives the engine through `Office2D`: update, setHotspot, select and destroy.
 
-export type HotspotId = "shelf" | "kiosk" | "server" | "meeting" | "printer" | "archive";
+export type HotspotId = "shelf" | "kiosk" | "server" | "board" | "printer" | "archive";
 export interface HotspotState {
   label: string;
   enabled: boolean;
@@ -49,19 +48,11 @@ const HOT_RECT: Record<HotspotId, { x: number; y: number; w: number; h: number }
   shelf: { x: 110, y: 4, w: 44, h: 48 },
   kiosk: { x: 190, y: 6, w: 20, h: 44 },
   server: { x: 5, y: 13, w: 26, h: 38 },
-  meeting: { x: 210, y: 2, w: 82, h: 26 },
+  board: { x: 210, y: 2, w: 82, h: 26 },
   printer: { x: 26, y: 174, w: 24, h: 24 },
   archive: { x: 53, y: 181, w: 29, h: 16 },
 };
-const HOT_IDS: HotspotId[] = ["shelf", "kiosk", "server", "meeting", "printer", "archive"];
-const HOT_DEFAULT: Record<HotspotId, HotspotState> = {
-  shelf: { label: "書櫃", enabled: true },
-  kiosk: { label: "打卡機", enabled: true },
-  server: { label: "機房", enabled: true },
-  meeting: { label: "團隊（黑板）", enabled: true },
-  printer: { label: "影印機（匯出對話紀錄）", enabled: true },
-  archive: { label: "檔案櫃（全站匯出）", enabled: true },
-};
+const HOT_IDS = Object.keys(HOT_RECT) as HotspotId[];
 
 interface Label {
   id: string;
@@ -109,7 +100,7 @@ export class Office2D {
   private skills = 0;
   private counts = { busy: 0, chilling: 0, sleeping: 0 };
   private errCount = 0;
-  private hot: Record<HotspotId, HotspotState> = { ...HOT_DEFAULT };
+  private hot = Object.fromEntries(HOT_IDS.map((id) => [id, { label: id, enabled: true }])) as Record<HotspotId, HotspotState>;
   private hoverHot: HotspotId | null = null;
   private facts: { text: string; at: number }[] = [];
   private printAt = 8;
@@ -216,13 +207,10 @@ export class Office2D {
     }
   }
 
-  /** Labels / enabled flags / badges of the in-world menu objects (Traditional Chinese labels from the app). */
-  setHotspots(state: Partial<Record<HotspotId, HotspotState>>): void {
-    for (const id of HOT_IDS) {
-      const st = state[id];
-      if (st) this.hot[id] = { label: st.label, enabled: st.enabled, badge: st.badge };
-    }
-    if (this.hoverHot && !this.hot[this.hoverHot].enabled) this.hoverHot = null;
+  /** Hover label, enabled flag (a disabled object is drawn locked) and badge number of an object that opens a window. */
+  setHotspot(id: HotspotId, state: HotspotState): void {
+    this.hot[id] = state;
+    if (this.hoverHot === id && !state.enabled) this.hoverHot = null;
   }
 
   /** Highlight an agent (selected from the side panel or header chips). null clears it. */
