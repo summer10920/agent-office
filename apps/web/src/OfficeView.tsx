@@ -13,9 +13,10 @@ import { SkillsView } from "./SkillsView";
 import { AdminView } from "./AdminView";
 import { TeamView } from "./TeamView";
 import { RulesView } from "./RulesView";
+import { ArchiveView, ExportView } from "./ExportView";
 
-type WinId = "skills" | "agents" | "team" | "admin" | "rules";
-const TITLES: Record<WinId, string> = { skills: "書櫃", agents: "我的 agent", team: "團隊", admin: "管理（伺服器機櫃）", rules: "辦公室說明" };
+type WinId = "skills" | "agents" | "team" | "admin" | "rules" | "export" | "archive";
+const TITLES: Record<WinId, string> = { skills: "書櫃", agents: "我的 agent", team: "團隊", admin: "管理（伺服器機櫃）", rules: "辦公室說明", export: "影印機：匯出對話紀錄", archive: "檔案櫃：全站匯出" };
 const HINT_KEY = "ao-hint-dismissed";
 
 export function OfficeView({ onLogout }: { onLogout: () => void }) {
@@ -33,7 +34,7 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
   const [hint, setHint] = useState(() => localStorage.getItem(HINT_KEY) !== "1");
 
   const openWin = useCallback((id: WinId) => {
-    if (id === "admin" && !user.is_admin) return;
+    if ((id === "admin" || id === "archive") && !user.is_admin) return;
     setWin(id);
   }, [user.is_admin]);
   const openRef = useRef(openWin);
@@ -136,7 +137,8 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
     { id: "skills", key: "B", label: "書櫃（B）" },
     { id: "agents", key: "P", label: "打卡機：我的 agent（P）" },
     { id: "team", key: "M", label: "黑板：團隊（M）" },
-    ...(user.is_admin ? [{ id: "admin" as WinId, key: "S", label: "機房：管理（S）" }] : []),
+    { id: "export", key: "E", label: "影印機：匯出對話紀錄（E）" },
+    ...(user.is_admin ? [{ id: "admin" as WinId, key: "S", label: "機房：管理（S）" }, { id: "archive" as WinId, key: "A", label: "檔案櫃：全站匯出（A）" }] : []),
   ];
   const [badgeOpen, setBadgeOpen] = useState(false);
   const avatar = COLOR_HEX[me.agents[0]?.color ?? "gray"] ?? "#888";
@@ -210,7 +212,7 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
     <div className="stage" ref={stageRef}>
       <div className="stage-scroll" ref={scrollRef}>
         <div className="stage-world">
-          <canvas ref={canvasRef} className="stage-canvas" aria-label="2D 辦公室畫面。可用 Tab 鍵叫出功能按鈕，或按 B、P、M、S；左右方向鍵或滑鼠移到畫面邊緣可平移。" />
+          <canvas ref={canvasRef} className="stage-canvas" aria-label="2D 辦公室畫面。可用 Tab 鍵叫出功能按鈕，或按 B、P、M、E、S；左右方向鍵或滑鼠移到畫面邊緣可平移。" />
         </div>
       </div>
       {edges.left && <div className="edge-hint edge-left" aria-hidden="true"><span>◀</span></div>}
@@ -240,7 +242,7 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
       {hint && (
         <div className="hud-bottom">
           <div className="hint px" role="note">
-            <span>點選場景裡的書櫃、打卡機、黑板或角色（鍵盤：B / P / M / S，? 看說明）</span>
+            <span>點選場景裡的書櫃、打卡機、黑板、影印機或角色（鍵盤：B / P / M / E / S，? 看說明）</span>
             <button className="btn-px" onClick={dismissHint} aria-label="關閉提示">X</button>
           </div>
         </div>
@@ -252,6 +254,8 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
           {win === "agents" && <AgentsView />}
           {win === "admin" && user.is_admin && <AdminView />}
           {win === "rules" && <RulesView />}
+          {win === "export" && <ExportView />}
+          {win === "archive" && user.is_admin && <ArchiveView />}
           {win === "team" && <TeamView snap={snap} selected={selected} onPick={(id) => { setWin(null); choose(id); }} />}
         </GameWindow>
       )}
@@ -260,8 +264,8 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
 }
 
 // ---- hotspot wiring (engine contract) ----
-type Hot = "shelf" | "kiosk" | "server" | "meeting";
-const HOT_WIN: Record<Hot, WinId> = { shelf: "skills", kiosk: "agents", meeting: "team", server: "admin" };
+type Hot = "shelf" | "kiosk" | "server" | "meeting" | "printer" | "archive";
+const HOT_WIN: Record<Hot, WinId> = { shelf: "skills", kiosk: "agents", meeting: "team", server: "admin", printer: "export", archive: "archive" };
 
 function hotspotOptions(open: (id: WinId) => void) {
   return { onHotspot: (id: string) => { const w = HOT_WIN[id as Hot]; if (w) open(w); } };
@@ -273,5 +277,7 @@ function applyHotspots(engine: Office2D | null, admin: boolean, unreviewed: numb
     kiosk: { label: "打卡機（我的 agent）", enabled: true },
     meeting: { label: "團隊（黑板）", enabled: true },
     server: { label: "機房（管理）", enabled: admin },
+    printer: { label: "影印機（匯出對話紀錄）", enabled: true },
+    archive: { label: "檔案櫃（全站匯出）", enabled: admin },
   });
 }

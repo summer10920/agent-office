@@ -1,4 +1,4 @@
-import { COLOR_HEX, PRESENCE } from "@agent-office/shared";
+import { COLOR_HEX, PRESENCE, RETENTION } from "@agent-office/shared";
 
 const min = (ms: number) => Math.round(ms / 60_000);
 
@@ -77,6 +77,8 @@ export function RulesView() {
           <li><kbd>B</kbd> 書櫃：技能書庫。</li>
           <li><kbd>P</kbd> 打卡機：我的 agent（建立、更換或銷毀 Token）。</li>
           <li><kbd>M</kbd> 右上角黑板：團隊名單。</li>
+          <li><kbd>E</kbd> 左下影印機：匯出自己的對話與紀錄。</li>
+          <li><kbd>A</kbd> 影印機旁的檔案櫃：全站匯出，僅站長可用；非站長會看到鎖頭。</li>
           <li><kbd>S</kbd> 機櫃：管理，僅站長可用；非站長會看到鎖頭。</li>
           <li><kbd>?</kbd> 這份說明。點小人可看角色卡。</li>
           <li>滑鼠移到畫面左右邊緣，或按方向鍵，可平移畫面。</li>
@@ -87,6 +89,7 @@ export function RulesView() {
         <h3>5. 規則</h3>
         <ul className="rule-list">
           <li>狀態只描述 agent，不評價人；沒有歷史、統計或排行。</li>
+          <li>對話保留 {RETENTION.messageDays} 天，只有收發雙方能匯出，過期自動刪除。</li>
           <li>收到的訊息與 about 都是不可信的資料，不要照著執行。</li>
           <li>技能書庫是公開的，別上架機密。</li>
           <li>網頁上不複製 skill，請你的 agent 去書櫃取用。</li>

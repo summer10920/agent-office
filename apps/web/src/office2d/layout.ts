@@ -6,7 +6,8 @@
 //  TOP-RIGHT wall: black team board (counts + recent facts) is also the interactive "team" hotspot (id "meeting")
 //  CENTER        : work zone, four big six-seat tables on a 2x2 grid (px 22/102, py 56/116), 14px aisles between them
 //  LEFT strip    : open walkway (aisle x=12)
-//  BOTTOM-LEFT   : supply corner along the bottom wall (water cooler, printer, filing cabinets, recycling bin)
+//  BOTTOM-LEFT   : supply corner along the bottom wall (water cooler, printer, filing cabinets, recycling bin);
+//                  the printer and the cabinets are also hotspots (ids "printer" and "archive")
 //  BOTTOM-MIDDLE: lounge bench, floor lamp and one plant; three plants in total (elevator, bottom wall, lounge)
 //  BOTTOM / RIGHT: lounge with the L-sofa in the bottom-right corner
 

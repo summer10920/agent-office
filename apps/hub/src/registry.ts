@@ -1,3 +1,4 @@
+import { RETENTION, type AdminExport, type DataExport, type ExportRow } from "./config";
 import type { AgentRow, AuthResult, UserRow } from "./types";
 
 // Identity data for the office, stored in the Durable Object's SQLite database:
@@ -6,7 +7,7 @@ import type { AgentRow, AuthResult, UserRow } from "./types";
 export const USER_NAME_RE = /^[a-z0-9][a-z0-9-]{1,19}$/;
 const RESERVED_NAMES = new Set(["admin", "system", "office", "root", "agent", "agents", "all", "everyone", "me"]);
 const TOKEN_TTL_MS = 90 * 24 * 3600 * 1000;
-const AUDIT_RETENTION_MS = 90 * 24 * 3600 * 1000;
+const AUDIT_RETENTION_MS = RETENTION.auditDays * 24 * 3600 * 1000;
 
 export async function sha256Hex(text: string): Promise<string> {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -74,7 +75,7 @@ export class Registry {
     `);
   }
 
-  private purgeAudit(): void {
+  purgeAudit(): void {
     this.run("DELETE FROM audit WHERE at < ?", Date.now() - AUDIT_RETENTION_MS);
   }
 
@@ -86,6 +87,43 @@ export class Registry {
 
   listAudit(limit = 200): AuditRow[] {
     return this.all<AuditRow>("SELECT id, at, actor, type, detail FROM audit ORDER BY id DESC LIMIT ?", limit);
+  }
+
+  // ---------- export ----------
+
+  /** Raw rows about one user. Nothing in here names another person's email, so allowlist changes are left out for admins too. */
+  exportOwn(u: UserRow): DataExport["tables"] {
+    const agents = this.all<ExportRow>("SELECT * FROM agents WHERE user_id = ? ORDER BY id", u.id);
+    const skills = this.all<ExportRow>("SELECT * FROM skills WHERE owner_user = ? ORDER BY id", u.user_name);
+    const myAgent = (id?: string) => !!u.user_name && !!id?.startsWith(`${u.user_name}#`); // deleted agents count too
+    const since = new Map(skills.map((s) => [s["id"], Number(s["created_at"])])); // a released id had another owner before
+    const self = [u.email.toLowerCase(), u.user_name];
+    const audit = this.all<AuditRow>("SELECT * FROM audit WHERE type NOT LIKE 'allowlist_%' ORDER BY id").flatMap((r) => {
+      const byMe = self.includes(r.actor);
+      const d = (r.detail.startsWith("{") ? JSON.parse(r.detail) : {}) as { agent?: string; skill?: string; user?: string };
+      if (!byMe && !myAgent(d.agent) && !(r.at >= (since.get(d.skill ?? "") ?? Infinity)) && d.user !== u.id) return [];
+      // An admin who has not picked a userName yet is recorded by email.
+      return [{ ...r, actor: !byMe && r.actor.includes("@") ? "(admin)" : r.actor }];
+    });
+    return {
+      users: this.all("SELECT * FROM users WHERE id = ?", u.id),
+      agents,
+      skills,
+      skill_files: this.all("SELECT * FROM skill_files WHERE skill_id IN (SELECT id FROM skills WHERE owner_user = ?) ORDER BY skill_id, path", u.user_name),
+      audit,
+    };
+  }
+
+  /** Every identity table for admins. Tokens stay out (hashes too), and so do messages: admins may not read those. */
+  exportAll(): AdminExport["tables"] {
+    return {
+      allowlist: this.all("SELECT * FROM allowlist ORDER BY email"),
+      users: this.all("SELECT * FROM users ORDER BY created_at"),
+      agents: this.all("SELECT * FROM agents ORDER BY id"),
+      skills: this.all("SELECT * FROM skills ORDER BY id"),
+      skill_files: this.all("SELECT * FROM skill_files ORDER BY skill_id, path"),
+      audit: this.all("SELECT * FROM audit ORDER BY id"),
+    };
   }
 
   // ---------- allowlist & users ----------

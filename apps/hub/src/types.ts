@@ -27,6 +27,8 @@ export interface Env {
 
   /** Optional override of LIMITS.visibilityMs (used by the e2e test). */
   VISIBILITY_MS?: string;
+  /** Optional override of RETENTION.messageDays, in milliseconds (used by the e2e test). */
+  MESSAGE_RETENTION_MS?: string;
   /** Dev only: multiply presence thresholds (e.g. 0.1) to watch state changes quickly. */
   PRESENCE_SCALE?: string;
 }

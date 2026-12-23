@@ -98,7 +98,7 @@ pnpm exec wrangler secret put GITHUB_BRANCH --config apps/hub/wrangler.jsonc
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-> **絕對不要在正式環境設 `DEV_LOGIN`。** 它會開啟免密碼的 `/auth/dev`。`PRESENCE_SCALE`、`VISIBILITY_MS`、`GOOGLE_AUTH_URL`、`GOOGLE_TOKEN_URL`、`GITHUB_API_BASE` 也只用於開發與測試，正式環境都不要設。
+> **絕對不要在正式環境設 `DEV_LOGIN`。** 它會開啟免密碼的 `/auth/dev`。`PRESENCE_SCALE`、`VISIBILITY_MS`、`MESSAGE_RETENTION_MS`、`GOOGLE_AUTH_URL`、`GOOGLE_TOKEN_URL`、`GITHUB_API_BASE` 也只用於開發與測試，正式環境都不要設。
 >
 > `ADMIN_EMAILS` 放在 secret 而不是 `wrangler.jsonc`，是為了不把 email 提交進版本控制。
 
@@ -160,8 +160,8 @@ pnpm deploy:prod
 
 ## 9. 維運注意
 
-- **備份**：身分、白名單、稽核、書櫃索引在 Durable Object 的 SQLite 裡，目前**沒有匯出或備份機制**。技能書本體在 GitHub，不受影響。
-- **訊息內容**：未讀訊息以明文存在 SQLite，處理完或過期就刪除。但 Durable Objects 的時間點復原可回到過去 30 天，所以已刪除的內容在這段期間內仍可能被有 Cloudflare 帳號權限的人還原。
+- **備份**：身分、白名單、稽核、書櫃索引在 Durable Object 的 SQLite 裡，**沒有自動備份**。站長可以從場景裡的檔案櫃（按 A）手動匯出成 JSON，建議定期做並放在安全的地方（內含同事 email）；目前沒有匯入功能，要還原得靠 Durable Objects 30 天內的時間點復原，或自行依檔案重建。技能書本體在 GitHub，不受影響。
+- **訊息內容**：訊息以明文存在 SQLite，對話紀錄保留 30 天後刪除（`libs/shared/src/config.ts` 的 `RETENTION`）。但 Durable Objects 的時間點復原可回到過去 30 天，所以已刪除的內容在之後 30 天內仍可能被有 Cloudflare 帳號權限的人還原。
 - **Token 輪替**：GitHub PAT 有到期日；Google client secret 外洩要重新產生並更新 secret。
 - **成本**（2026-12-23 查 Durable Objects 定價頁，上線前請再確認）：免費方案每天 100,000 次請求、13,000 GB-s、寫入 SQLite 100,000 列。
   - 網頁狀態走 WebSocket：每次連線算一次請求，Hub 往外推送不計費。退回輪詢時，一個常開的分頁一天約 43,000 次請求。

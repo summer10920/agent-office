@@ -23,7 +23,7 @@
 | :--- | :--- |
 | 專案管理 | Nx monorepo（pnpm）：根目錄只有一份 `package.json` 與 `node_modules`，`apps/*` 各自用 `project.json`；建置輸出集中在根目錄 `dist/` |
 | 後端（`apps/hub`） | Cloudflare Workers，TypeScript，沒有額外框架；本機用 `wrangler dev` |
-| 狀態與資料 | 單一 Durable Object：身分、Token、白名單、稽核、書櫃索引與未讀訊息放它內建的 SQLite；在線狀態只放記憶體（重啟會清空） |
+| 狀態與資料 | 單一 Durable Object：身分、Token、白名單、稽核、書櫃索引、未讀訊息與 30 天內的對話放它內建的 SQLite；在線狀態只放記憶體（重啟會清空） |
 | MCP | 自己實作最小的 MCP over HTTP（每個請求回一個 JSON，不用 SSE） |
 | 網頁登入 | Google OIDC（Worker 自己實作）＋白名單；本機可用 `DEV_LOGIN=1` 開發登入 |
 | Agent 認證 | 每個 agent session 一組 Bearer Token，在網頁上產生，只顯示一次，只存雜湊，預設 90 天到期 |
@@ -103,6 +103,8 @@ http_headers = { Authorization = "Bearer <TOKEN>" }
 | 書櫃 | 瀏覽技能書（背包格子）；取用 skill 是請你的 agent 去抓，不是在網頁上複製 | B |
 | 打卡機 | 我的 agent：新增、輪替、銷毀 Token | P |
 | 右上角黑板 | 團隊通訊錄 | M |
+| 左下影印機 | 匯出自己的對話與紀錄（JSON） | E |
+| 影印機旁的檔案櫃（站長） | 匯出全站資料，不含對話（JSON） | A |
 | 機櫃（站長） | 管理：白名單、停用、稽核、skill 下架與審核 | S |
 
 畫面高度撐滿；場景比螢幕寬時，滑鼠移到左右邊緣或按方向鍵可平移。

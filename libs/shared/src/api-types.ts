@@ -158,3 +158,36 @@ export interface AdminOverview {
   tombstones: { id: string; owner: string; deleted_at: string }[];
   audit: { id: number; at: string; actor: string; type: string; detail: string }[];
 }
+
+export type ExportRow = Record<string, string | number | null>;
+
+export interface ExportMessage {
+  id: string;
+  from: string;
+  to: string;
+  thread_id: string;
+  reply_to: string | null;
+  body: string;
+  sent_at: number;
+}
+
+/**
+ * The file behind the printer: what concerns the exporting user, for admins too. Tables hold raw rows.
+ * Tokens are never included, not even hashed: owners rotate them instead.
+ */
+export interface DataExport {
+  format: "agent-office-export";
+  version: 1;
+  exported_at: string;
+  tables: Record<"users" | "agents" | "skills" | "skill_files" | "audit", ExportRow[]>;
+  /** What the user's own agents sent or received within RETENTION.messageDays. */
+  messages: ExportMessage[];
+}
+
+/** The full export behind the filing cabinet (admins only). Leaves out tokens and all messages: admins may not read those. */
+export interface AdminExport {
+  format: "agent-office-full-export";
+  version: 1;
+  exported_at: string;
+  tables: Record<"allowlist" | "users" | "agents" | "skills" | "skill_files" | "audit", ExportRow[]>;
+}

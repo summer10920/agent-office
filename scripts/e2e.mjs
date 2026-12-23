@@ -694,6 +694,32 @@ async function scenarios(github) {
     const ov = await admin.api("/api/admin/overview");
     const types = new Set(ov.json.audit.map((r) => r.type));
     check("audit log records the lifecycle", ["login", "login_denied", "agent_create", "token_rotate", "agent_destroy", "skill_publish", "skill_delete", "skill_takedown", "skill_review", "allowlist_add"].every((t) => types.has(t)), [...types]);
+    const secretMsg = await m.call("send_direct_message", { to: "loki#1", body: "export-secret-body" });
+    await admin.api("/api/admin/skills/long-desc/review", { method: "POST" });
+    const exported = async (web) => (await web.api("/api/export", { method: "POST" })).json;
+    const boss = await exported(admin), own = await exported(loki);
+    const leaks = (x) => Object.values(tokens).some((k) => JSON.stringify(x).includes(k) || JSON.stringify(x).includes(createHash("sha256").update(k).digest("hex")));
+    check("an admin exports no more than their own records either", boss.tables.users.length === 1 && boss.tables.users[0].user_name === "boss" && !("allowlist" in boss.tables) && boss.messages.length === 0 && !JSON.stringify(boss).includes("export-secret-body") && !/(loki|mei)@example/.test(JSON.stringify(boss)), boss);
+    const o = own.tables;
+    check("a member exports only their own profile, agents and skills", o.users.length === 1 && o.users[0].user_name === "loki" && o.agents.length > 0 && o.agents.every((x) => x.id.startsWith("loki#")) && o.skills.length > 0 && o.skills.every((x) => x.owner_user === "loki"), own);
+    check("their log also covers what an admin did to their skills, and nothing about others", o.audit.some((x) => x.type === "skill_review" && x.actor === "boss") && !o.audit.some((x) => x.actor === "mei"), o.audit);
+    const emails = new Set(JSON.stringify(own).match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g));
+    check("a member's export names no one else's email", [...emails].join() === "loki@example.test", [...emails]);
+    check("messages are included for the sender and the recipient", own.messages.some((x) => x.body === "export-secret-body" && x.from === "mei#1") && (await exported(mei)).messages.some((x) => x.body === "export-secret-body"), [secretMsg, own.messages.length]);
+    check("no export holds tokens or token hashes", !leaks(boss) && !leaks(own) && !("tokens" in o));
+    check("exporting is audited", o.audit.at(-1).type === "data_export" && o.audit.at(-1).actor === "loki", o.audit.at(-1));
+    check("export needs a login and the CSRF header", (await new Web().api("/api/export", { method: "POST" })).status === 401 && (await loki.raw("/api/export", { method: "POST", csrf: false })).status === 403);
+    const full = await admin.api("/api/admin/export", { method: "POST" });
+    const t = full.json.tables, dump = JSON.stringify(full.json);
+    check("an admin can export every table", full.status === 200 && full.json.format === "agent-office-full-export" && Object.keys(t).sort().join() === "agents,allowlist,audit,skill_files,skills,users" && Object.values(t).every(Array.isArray), Object.keys(t));
+    check("the full export covers everyone", ["boss", "loki", "mei"].every((n) => t.users.some((x) => x.user_name === n)) && t.allowlist.some((x) => x.email === "loki@example.test") && ["loki#1", "mei#1"].every((id) => t.agents.some((x) => x.id === id)) && t.skills.some((x) => x.owner_user === "loki") && t.audit.some((x) => x.actor === "mei"), t.users);
+    check("the full export holds no tokens, token hashes or messages", !leaks(full.json) && !/ao_[0-9a-f]{48}/.test(dump) && !("messages" in full.json) && !dump.includes("export-secret-body"));
+    check("the full export is audited", t.audit.at(-1).type === "data_export_all" && t.audit.at(-1).actor === "boss", t.audit.at(-1));
+    const denied = await loki.api("/api/admin/export", { method: "POST" });
+    check("a member cannot take the full export", denied.status === 403 && !denied.json.tables, denied);
+    check("the full export needs a login and the CSRF header", (await new Web().api("/api/admin/export", { method: "POST" })).status === 401 && (await admin.raw("/api/admin/export", { method: "POST", csrf: false })).status === 403);
+    const after = await exported(loki);
+    check("a member's own export shows nothing of the full export", !JSON.stringify(after).includes("data_export_all") && !("allowlist" in after.tables) && after.tables.users.length === 1, after.tables.audit.slice(-3));
     check("audit never contains tokens or message text", !JSON.stringify(ov.json.audit).includes("ao_") && !JSON.stringify(ov.json.audit).includes("hi mei"));
   }
 
@@ -738,6 +764,21 @@ async function scenarios(github) {
     await a.init();
     await m.init();
     check("acked and revoked messages stay gone after another restart", (await a.call("poll_inbox", {})).data.messages.length === 0);
+  }
+
+  section("conversations are kept for a limited time");
+  {
+    const history = async (web) => (await web.api("/api/export", { method: "POST" })).json.messages.map((x) => x.body);
+    const before = await history(loki);
+    check("handled messages stay exportable, also after a restart", before.includes("kept one") && before.includes("already handled"), before);
+    await restartServer({ MESSAGE_RETENTION_MS: "3000" });
+    await a.init();
+    await m.init();
+    check("older messages are gone once the time is over", (await history(loki)).length === 0 && (await history(mei)).length === 0);
+    await m.call("send_direct_message", { to: "loki#1", body: "still fresh" });
+    check("newer ones can be exported", (await history(loki)).join() === "still fresh");
+    await sleep(3200);
+    check("and disappear in turn, while the unread copy is still delivered", (await history(loki)).length === 0 && (await a.call("poll_inbox", {})).data.messages.some((x) => x.body === "still fresh"));
   }
 
   section("skill shelf on its own branch with a pull request");

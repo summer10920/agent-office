@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { LIMITS, PRESENCE, WATCH, colorOf, type InboxStatus } from "./config";
+import { LIMITS, PRESENCE, RETENTION, WATCH, colorOf, type AdminExport, type DataExport, type InboxStatus } from "./config";
 import { GitHubStore } from "./github";
 import { InboxStore, type Msg } from "./inbox";
 import { Registry, RegistryError } from "./registry";
@@ -73,7 +73,7 @@ export class Office extends DurableObject<Env> {
         ? new GitHubStore({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPO, branch: env.GITHUB_BRANCH?.trim() || undefined, apiBase: env.GITHUB_API_BASE })
         : new DevSkillStore(sql);
     this.skills = new SkillService(sql, store, (actor, type, detail) => this.registry.audit(actor, type, detail));
-    this.inboxes = new InboxStore(sql);
+    this.inboxes = new InboxStore(sql, Number(env.MESSAGE_RETENTION_MS) || RETENTION.messageDays * 24 * 3600_000);
     for (const m of this.inboxes.load(Date.now())) this.liveOf(m.to).inbox.push(m);
   }
 
@@ -219,6 +219,23 @@ export class Office extends DurableObject<Env> {
     return this.guard(() => this.sessionUserFrom(this.registry.updateProfile(userId, role, duty)));
   }
 
+  /** What concerns this user, and nothing else: admins get no more than anyone. */
+  async exportData(userId: string): Promise<Res<DataExport>> {
+    return this.guard(() => {
+      const u = this.registry.userById(userId);
+      if (!u || u.disabled) throw new RegistryError("forbidden");
+      this.registry.purgeAudit();
+      this.registry.audit(this.adminName(u), "data_export");
+      return {
+        format: "agent-office-export",
+        version: 1,
+        exported_at: new Date().toISOString(),
+        tables: this.registry.exportOwn(u),
+        messages: u.user_name ? this.inboxes.history(u.user_name) : [],
+      };
+    });
+  }
+
   // ---------- web: agents & tokens ----------
 
   async createAgent(userId: string, n?: number): Promise<Res<{ agent: AgentRow; token: string; expires_at: number }>> {
@@ -281,6 +298,20 @@ export class Office extends DurableObject<Env> {
         })),
         tombstones: this.skills.tombstones(),
         audit: this.registry.listAudit(100).map((r) => ({ ...r, at: new Date(r.at).toISOString() })),
+      };
+    });
+  }
+
+  async adminExport(adminId: string): Promise<Res<AdminExport>> {
+    return this.guard(() => {
+      const a = this.requireAdmin(adminId);
+      this.registry.purgeAudit();
+      this.registry.audit(this.adminName(a), "data_export_all");
+      return {
+        format: "agent-office-full-export",
+        version: 1,
+        exported_at: new Date().toISOString(),
+        tables: this.registry.exportAll(),
       };
     });
   }

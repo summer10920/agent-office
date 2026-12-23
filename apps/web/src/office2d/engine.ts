@@ -31,7 +31,7 @@ import { Cat, Vacuum, type PetWorld } from "./pets";
 
 // CONTRACT between the React app and the 2D engine; class name, constructor and these four methods are stable.
 
-export type HotspotId = "shelf" | "kiosk" | "server" | "meeting";
+export type HotspotId = "shelf" | "kiosk" | "server" | "meeting" | "printer" | "archive";
 export interface HotspotState {
   label: string;
   enabled: boolean;
@@ -41,7 +41,7 @@ export interface HotspotState {
 export interface Office2DOptions {
   /** Called when the user clicks an agent (id like "loki#1") or empty space (null). */
   onSelect(agentId: string | null): void;
-  /** Called when an enabled in-world hotspot (shelf, punch clock, server rack, team board) is clicked. */
+  /** Called when an enabled in-world hotspot (shelf, punch clock, server rack, team board, printer, filing cabinets) is clicked. */
   onHotspot?(id: HotspotId): void;
 }
 
@@ -50,13 +50,17 @@ const HOT_RECT: Record<HotspotId, { x: number; y: number; w: number; h: number }
   kiosk: { x: 190, y: 6, w: 20, h: 44 },
   server: { x: 5, y: 13, w: 26, h: 38 },
   meeting: { x: 210, y: 2, w: 82, h: 26 },
+  printer: { x: 26, y: 174, w: 24, h: 24 },
+  archive: { x: 53, y: 181, w: 29, h: 16 },
 };
-const HOT_IDS: HotspotId[] = ["shelf", "kiosk", "server", "meeting"];
+const HOT_IDS: HotspotId[] = ["shelf", "kiosk", "server", "meeting", "printer", "archive"];
 const HOT_DEFAULT: Record<HotspotId, HotspotState> = {
   shelf: { label: "書櫃", enabled: true },
   kiosk: { label: "打卡機", enabled: true },
   server: { label: "機房", enabled: true },
   meeting: { label: "團隊（黑板）", enabled: true },
+  printer: { label: "影印機（匯出對話紀錄）", enabled: true },
+  archive: { label: "檔案櫃（全站匯出）", enabled: true },
 };
 
 interface Label {
@@ -576,6 +580,24 @@ export class Office2D {
       o.fillStyle = "#7a5a0a";
       o.fillRect(RX + 9, RY + 15, 2, 2);
     }
+    // locked filing cabinets: one small padlock on the middle one
+    if (!this.hot.archive.enabled) {
+      const AX = HOT_RECT.archive.x + 1;
+      const AY = HOT_RECT.archive.y + 1;
+      o.fillStyle = "rgba(8,10,20,0.35)";
+      o.fillRect(AX, AY, 27, 14);
+      o.fillStyle = "#10141c";
+      o.fillRect(AX + 10, AY + 6, 7, 6);
+      o.fillRect(AX + 11, AY + 2, 5, 1);
+      o.fillStyle = "#c9ced8";
+      o.fillRect(AX + 12, AY + 3, 3, 1);
+      o.fillRect(AX + 11, AY + 4, 1, 3);
+      o.fillRect(AX + 15, AY + 4, 1, 3);
+      o.fillStyle = "#f2c230";
+      o.fillRect(AX + 11, AY + 7, 5, 4);
+      o.fillStyle = "#7a5a0a";
+      o.fillRect(AX + 13, AY + 8, 1, 2);
+    }
     for (const id of HOT_IDS) {
       const st = this.hot[id];
       if (!st.enabled) continue;
@@ -746,10 +768,10 @@ export class Office2D {
       o.fillStyle = "#ffffff";
       o.fillRect(33, 177 - h, 9, h);
       o.fillStyle = "#8a93a6";
-      if (h > 2) o.fillRect(106, 176 - h + 2, 5, 1);
+      if (h > 2) o.fillRect(35, 176 - h + 2, 5, 1);
       if (Math.floor(t * 6) % 2) {
         o.fillStyle = "#5ee08a";
-        o.fillRect(114, 179, 2, 1);
+        o.fillRect(42, 179, 2, 1);
       }
     }
   }

@@ -87,6 +87,9 @@ export async function handleApi(request: Request, env: Env, url: URL, bearerAgen
     return fromRes(await office.updateProfile(user.id, str(b["role"]), str(b["duty"])));
   }
 
+  // POST although it only reads: it is audited, and the CSRF check then covers it.
+  if (path === "/api/export" && method === "POST") return fromRes(await office.exportData(user.id));
+
   if (path === "/api/agents" && method === "POST") {
     const b = await body(request);
     const n = typeof b["n"] === "number" ? (b["n"] as number) : undefined;
@@ -110,6 +113,8 @@ export async function handleApi(request: Request, env: Env, url: URL, bearerAgen
   if (path.startsWith("/api/admin/")) {
     if (!user.is_admin) return err(403, "forbidden", "admin only");
     if (path === "/api/admin/overview" && method === "GET") return fromRes(await office.adminOverview(user.id));
+    // POST for the same reason as /api/export.
+    if (path === "/api/admin/export" && method === "POST") return fromRes(await office.adminExport(user.id));
     if (path === "/api/admin/allowlist" && method === "POST") return fromRes(await office.adminAllowAdd(user.id, str((await body(request))["email"])), 201);
     if (path === "/api/admin/allowlist" && method === "DELETE") return fromRes(await office.adminAllowRemove(user.id, url.searchParams.get("email") ?? ""));
     const m = /^\/api\/admin\/(agents|users|skills)\/([^/]+)\/(revoke|disable|review|release)$/.exec(path);

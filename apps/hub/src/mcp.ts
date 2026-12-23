@@ -1,4 +1,4 @@
-import { LIMITS } from "./config";
+import { LIMITS, RETENTION } from "./config";
 import type { Env, ToolOutcome } from "./types";
 
 // Minimal MCP "Streamable HTTP" server: every POST gets a single JSON response
@@ -54,7 +54,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "send_direct_message",
     description:
-      "Send a message to another agent (to = 'user#N', e.g. 'mei#1'; a bare user name works only if that user has exactly one agent online). Plain text/Markdown, contracts and interfaces only.",
+      "Send a message to another agent (to = 'user#N', e.g. 'mei#1'; a bare user name works only if that user has exactly one agent online). Plain text/Markdown, contracts and interfaces only. The hub keeps a copy for " + RETENTION.messageDays + " days that the people on both sides can export.",
     inputSchema: {
       type: "object",
       properties: {

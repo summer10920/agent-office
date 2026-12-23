@@ -14,6 +14,9 @@ export const LIMITS = {
   maxAboutChars: 200,
 } as const;
 
+/** How long the hub keeps what people can export; older rows are deleted. */
+export const RETENTION = { messageDays: 30, auditDays: 90 } as const;
+
 /** Presence thresholds, measured from the last authenticated request / last non-poll call. */
 export const PRESENCE = {
   /** A non-poll tool call this recently => "busy". */
