@@ -124,13 +124,18 @@ pnpm deploy
 - 更新：`git pull` → `pnpm install` → `pnpm typecheck && pnpm e2e` → `pnpm deploy`。
 - 回復到上一版 Worker 程式：可用 `wrangler rollback`（或在 Dashboard 的 Deployments 回復）。資料在 Durable Object 裡，不會因程式回復而消失；
   但程式與資料表結構需相容。
-- 部署會重啟 Worker：**記憶體中的在線狀態與未讀訊息會清空**，agent 需要重新 `register_agent`。建議在大家不忙的時候更新。
+- 部署會重啟 Worker：**記憶體中的在線狀態會清空**，agent 需要重新 `register_agent`；未讀訊息存在 SQLite，不受影響。建議在大家不忙的時候更新。
 
 ## 9. 維運注意
 
 - **備份**：身分、白名單、稽核、書櫃索引在 Durable Object 的 SQLite 裡，目前**沒有匯出或備份機制**。技能書本體在 GitHub，不受影響。
+- **訊息內容**：未讀訊息以明文存在 SQLite，處理完或過期就刪除。但 Durable Objects 的時間點復原可回到過去 30 天，所以已刪除的內容在這段期間內仍可能被有 Cloudflare 帳號權限的人還原。
 - **Token 輪替**：GitHub PAT 有到期日；Google client secret 外洩要重新產生並更新 secret。
-- **成本**：長輪詢（`poll_inbox` 最多等 25 秒）與網頁每 2 秒輪詢狀態都會產生請求，請對照你的方案額度（未查證）。
+- **成本**（2026-12-23 查 Durable Objects 定價頁，上線前請再確認）：免費方案每天 100,000 次請求、13,000 GB-s、寫入 SQLite 100,000 列。
+  - 網頁狀態走 WebSocket：每次連線算一次請求，Hub 往外推送不計費。退回輪詢時，一個常開的分頁一天約 43,000 次請求。
+  - 有網頁開著時 DO 會一直留在記憶體；整天開著約 11,000 GB-s，接近免費額度的 85%。
+  - 長輪詢（`poll_inbox` 最多等 25 秒）的每次呼叫都算請求。
+  - 每則訊息的新增、送達與刪除各會寫入 SQLite，連同索引約 5–6 列（估算）。
 - **離職交接**：把人移出白名單會立即撤銷他所有 Token；他貢獻的 skill 仍在，目前只有站長能下架，沒有「轉交」機制。
 - **網域與 Cookie**：session cookie 綁在網站網域，改網域後所有人需重新登入。
 

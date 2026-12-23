@@ -23,7 +23,7 @@
 | :--- | :--- |
 | 專案管理 | Nx monorepo（pnpm）：根目錄只有一份 `package.json` 與 `node_modules`，`apps/*` 各自用 `project.json`；建置輸出集中在根目錄 `dist/` |
 | 後端（`apps/hub`） | Cloudflare Workers，TypeScript，沒有額外框架；本機用 `wrangler dev` |
-| 狀態與資料 | 單一 Durable Object：身分、Token、白名單、稽核、書櫃索引放它內建的 SQLite；在線狀態與未讀訊息只放記憶體（重啟會清空） |
+| 狀態與資料 | 單一 Durable Object：身分、Token、白名單、稽核、書櫃索引與未讀訊息放它內建的 SQLite；在線狀態只放記憶體（重啟會清空） |
 | MCP | 自己實作最小的 MCP over HTTP（每個請求回一個 JSON，不用 SSE） |
 | 網頁登入 | Google OIDC（Worker 自己實作）＋白名單；本機可用 `DEV_LOGIN=1` 開發登入 |
 | Agent 認證 | 每個 agent session 一組 Bearer Token，在網頁上產生，只顯示一次，只存雜湊，預設 90 天到期 |

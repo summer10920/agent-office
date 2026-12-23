@@ -1,12 +1,12 @@
 # TODO（進度檔，給中斷後接手的 session）
 
 目標：把原先規劃的 Phase 1＋Phase 2 與參考圖風格的 2D 辦公室一次做完（本機可跑、可測）。
-**不要 commit**（需先問使用者）。每完成一個階段就在這裡勾選並跑 `pnpm typecheck`、`pnpm e2e`。
+**commit 前先問使用者**。每完成一個階段就在這裡勾選並跑 `pnpm typecheck`、`pnpm e2e`。
 
 ## 架構決定（與最初規劃的差異）
 
 - 不用 D1：身分資料放在 `Office` Durable Object 的 **SQLite 儲存**（`ctx.storage.sql`），同一個 DO 同時管
-  使用者、agent、Token、白名單、稽核、書櫃索引，以及記憶體內的在線狀態與收件匣。優點：不需要先建 D1、
+  使用者、agent、Token、白名單、稽核、書櫃索引、未讀訊息，以及記憶體內的在線狀態。優點：不需要先建 D1、
   撤銷 Token 時可立即切斷連線。
 - 登入：Worker 自行實作 Google OIDC（`/auth/google/*`），session 用 HMAC 簽章 cookie。
   本機用 `DEV_LOGIN=1` 的開發登入（`/auth/dev`），e2e 另用假的 Google token endpoint 測 callback。
@@ -30,12 +30,17 @@
 - [x] 10. 文件：README、docs/；最後跑完整驗證並回報
 
 
-## 狀態（2026-12-22 深夜）
+## 狀態（2026-12-23）
 
-全部階段完成並多輪迭代：`pnpm typecheck` 通過、`pnpm e2e` 126 項通過，並用 `pnpm demo:all` 在瀏覽器看過會走動的 2D 辦公室。
+全部階段完成並多輪迭代：`pnpm typecheck` 通過、`pnpm e2e` 147 項通過，並用 `pnpm demo:all` 在瀏覽器看過會走動的 2D 辦公室。
 2D 迭代後的現況：四張 6 人共用大桌（24 座位）、左上靠牆機櫃、電梯＋打卡機、右下 L 形沙發休閒區（睡覺都去這裡）、
 16:9 電視播格鬥畫面、右上角黑板是團隊入口；選單全在場景內（沒有招牌，hover 才顯示標籤）。書櫃視窗是背包格子加第二個詳情視窗。
-未 commit，等使用者同意。
+
+2026-12-23 完成：
+- 網頁狀態改用 WebSocket 推送，斷線退回輪詢（`apps/web/src/watch.ts`、`office.ts` 的 live updates 區段）。
+- 2D：名牌彼此不再重疊；貓不再穿過椅背（連同尋路從走道斜切過桌子的問題一起修）。
+- 用瀏覽器點過：管理頁各按鈕、Token 新增／輪替／刪除、書櫃篩選排序與刪除自己的 skill、非站長視角、手機寬度（375px）；dpr=2 實測約 60fps。
+- 未讀訊息存進 SQLite（`apps/hub/src/inbox.ts`）：Hub 重啟或 DO 被回收後仍在；過期訊息不再占用未讀數與信箱上限。
 
 ## 下一步（睡醒後從這裡開始）
 
@@ -48,7 +53,6 @@
 - 已驗證（`node scripts/real-test.mjs`，2026-12-23 起）：兩個真的 Claude Code（無頭 `claude -p`）用 `--mcp-config` 帶自訂 Bearer header 連上 Hub，能互傳訊息、離線排隊、並在「每輪開頭先 poll」的規則下撿到訊息（5/5）。
 - 尚未驗證：Cursor 連線；**閒置的互動式 session 會不會自己 poll**（Phase 0 核心問題，無頭模式測不出來，要用真實視窗手動試）。
 - 真實 Google 登入（需要使用者在 Google Cloud 建 OAuth client）與真實 GitHub 書櫃（需要 PAT）。
-- 網頁面板的多數點擊路徑只由 sub agent 抽樣看過（輪替／銷毀確認框、管理頁各按鈕、書櫃篩選排序與刪除自己的 skill、非站長視角、手機寬度）。
-- 2D：真實 60fps 動態與 dpr=2 螢幕未看過；人多時名牌仍可能重疊；貓會穿過椅背；裝潢只做一部分（串燈、吊扇陰影、各區主題未做）。
-- 網頁每 2 秒輪詢狀態，上線前評估改 WebSocket。
-- 部署到 Cloudflare、網域綁定、額度查證。
+- 2D：人擠在一起時，名牌仍可能蓋到別人的狀態氣泡；角色走去單人椅時仍會穿過椅背；裝潢只做一部分（串燈、吊扇陰影、各區主題未做）。
+- WebSocket 只在本機 `wrangler dev` 驗證過，尚未在真正的 Cloudflare 上跑。
+- 部署到 Cloudflare、網域綁定。DO 額度已查（見 docs/03 維運注意），Google 與 GitHub 的額度未查。
