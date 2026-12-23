@@ -15,6 +15,7 @@ function bearer(request: Request): string | null {
 
 /** Headers every Worker-made response gets (the static pages get theirs from apps/web/public/_headers). */
 function hardened(res: Response): Response {
+  if (res.webSocket) return res; // a 101 upgrade cannot be rebuilt
   const out = new Response(res.body, res);
   out.headers.set("x-content-type-options", "nosniff");
   out.headers.set("referrer-policy", "no-referrer");

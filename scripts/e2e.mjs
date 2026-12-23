@@ -160,6 +160,33 @@ class Web {
   }
 }
 
+// ---------- a browser tab watching /api/state/ws ----------
+class Watch {
+  constructor(web, { origin = BASE } = {}) {
+    this.msgs = [];
+    this.code = null;
+    this.ws = new WebSocket(`${BASE.replace("http", "ws")}/api/state/ws`, { headers: { ...(web.cookies.size ? { cookie: web.header() } : {}), ...(origin ? { origin } : {}) } });
+    this.ws.onmessage = (e) => this.msgs.push(JSON.parse(e.data));
+    this.ws.onclose = (e) => (this.code = e.code);
+    this.ws.onerror = () => {};
+  }
+  /** Waits until a message received so far satisfies `pred`, the socket closes, or time runs out. */
+  async until(pred, ms = 4000) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      const hit = this.msgs.find(pred);
+      if (hit || this.code !== null) return hit ?? null;
+      await sleep(50);
+    }
+    return null;
+  }
+  async closed(ms = 4000) {
+    const t0 = Date.now();
+    while (this.code === null && Date.now() - t0 < ms) await sleep(50);
+    return this.code;
+  }
+}
+
 // ---------- minimal MCP client ----------
 class Mcp {
   constructor(token) { this.token = token; this.sessionId = null; this.nextId = 1; }
@@ -189,7 +216,7 @@ class Mcp {
 // ---------- server lifecycle ----------
 let server, persistDir;
 async function startServer() {
-  persistDir = mkdtempSync(join(tmpdir(), "ao-e2e-"));
+  persistDir ??= mkdtempSync(join(tmpdir(), "ao-e2e-"));
   const vars = {
     SESSION_SECRET: "e2e-session-secret-0123456789abcdef",
     DEV_LOGIN: "1",
@@ -215,6 +242,18 @@ async function startServer() {
   }
   console.error(log);
   throw new Error("wrangler dev did not start in 60s");
+}
+/** Kills the hub and starts it again on the same storage, like an eviction or a deploy: memory is lost, SQLite is not. */
+async function restartServer() {
+  const old = server;
+  const exited = new Promise((r) => old.once("exit", r));
+  process.kill(-old.pid, "SIGTERM");
+  await exited;
+  for (let i = 0; i < 100; i++) {
+    try { await fetch(`${BASE}/health`); } catch { break; }
+    await sleep(100);
+  }
+  await startServer();
 }
 function stopServer() {
   if (server?.pid) { try { process.kill(-server.pid, "SIGTERM"); } catch {} }
@@ -503,10 +542,77 @@ async function scenarios(github) {
     const index = await fetch(`${BASE}/`);
     check("the React app is served as static assets at /", index.status === 200 && /text\/html/.test(index.headers.get("content-type") ?? "") && /<div id="root">/.test(await index.text()));
     check("state needs authentication", (await new Web().api("/api/state")).status === 401);
+
+    const w = new Watch(loki);
+    const first = await w.until(() => true);
+    check("the WebSocket sends the full state on connect", first?.agents.length === st.json.agents.length && first.people.length === st.json.people.length, first);
+    await sleep(1500); // let the push triggered by connecting pass
+    w.msgs.length = 0;
+    await sleep(2500);
+    check("nothing is pushed while nothing changes", w.msgs.length === 0, w.msgs.length);
+    await a.call("set_about", { about: "pushed about" });
+    check("a changed about is pushed", !!(await w.until((s) => s.agents.some((x) => x.id === "loki#1" && x.about === "pushed about"))));
+    const sent = await m.call("send_direct_message", { to: "loki#1", body: "push-secret-body" });
+    check("a message event is pushed", !!(await w.until((s) => s.events.some((e) => e.kind === "msg" && e.from === "mei#1" && e.to === "loki#1" && e.ago_ms < 3000))), sent);
+    check("pushes never include message content", !JSON.stringify(w.msgs).includes("push-secret-body"));
+    w.msgs.length = 0;
+    const refused = async (web, opts) => { const x = new Watch(web, opts); const got = await x.until(() => true, 3000); return got === null && x.code !== null; };
+    // none of the refused attempts changes the state, so they can run while waiting for the heartbeat
+    const [beat, noLogin, evil, noOrigin] = await Promise.all([w.until(() => true, 12_000), refused(new Web()), refused(loki, { origin: "https://evil.example" }), refused(loki, { origin: null })]);
+    w.ws.close();
+    check("an unchanged state is still refreshed as a heartbeat", !!beat);
+    check("WebSocket needs a login", noLogin);
+    check("WebSocket from another origin is refused", evil);
+    check("WebSocket without an Origin is refused", noOrigin);
+    check("a plain GET on the WebSocket route is refused", (await loki.api("/api/state/ws")).status === 426);
+
     const ov = await admin.api("/api/admin/overview");
     const types = new Set(ov.json.audit.map((r) => r.type));
     check("audit log records the lifecycle", ["login", "login_denied", "agent_create", "token_rotate", "agent_destroy", "skill_publish", "skill_delete", "skill_takedown", "skill_review", "allowlist_add"].every((t) => types.has(t)), [...types]);
     check("audit never contains tokens or message text", !JSON.stringify(ov.json.audit).includes("ao_") && !JSON.stringify(ov.json.audit).includes("hi mei"));
+  }
+
+  section("unread messages survive a hub restart");
+  {
+    const drain = async (who) => {
+      for (;;) {
+        const got = await who.call("poll_inbox", {});
+        if (!got.data.messages.length) return;
+        await who.call("ack", { ids: got.data.messages.map((x) => x.id) });
+      }
+    };
+    await drain(m);
+    await drain(a);
+    const send = async (body, extra = {}) => (await m.call("send_direct_message", { to: "loki#1", body, ...extra })).data.message_id;
+    const first = await send("kept one", { thread_id: "t-restart" });
+    const acked = await send("already handled");
+    await a.call("poll_inbox", {});
+    await a.call("ack", { ids: [acked] });
+    const second = await send("kept two \u4f60\u597d");
+    const short = await send("too old", { ttl_seconds: 1 });
+    await sleep(1100);
+    const unread = async () => (await loki.api("/api/state")).json.agents.find((x) => x.id === "loki#1").unread;
+    check("an expired message no longer counts as unread", (await unread()) === 2, await unread());
+
+    await restartServer();
+    check("unread messages are still counted after a restart", (await unread()) === 2, await unread());
+    check("sessions do not survive a restart", !!(await a.call("list_agents")).rpcError || (await a.call("list_agents")).status !== 200);
+    await a.init();
+    await m.init();
+    await sleep(1000); // the first message was delivered just before the restart; wait out its visibility timeout
+    const got = (await a.call("poll_inbox", {})).data.messages;
+    check("the messages come back in order, without the acked and the expired one", got.map((x) => x.id).join() === [first, second].join() && !got.some((x) => x.id === short), got);
+    check("their content and thread are intact", got[0]?.body === "kept one" && got[0].from === "mei#1" && got[0].thread_id === "t-restart" && got[1]?.body === "kept two \u4f60\u597d", got);
+    check("a message delivered before the restart is marked redelivered", got[0]?.redelivered === true && got[1]?.redelivered === false, got);
+    await a.call("ack", { ids: got.map((x) => x.id) });
+
+    await send("for the old token");
+    tokens["loki#1"] = (await loki.api(`/api/agents/${encodeURIComponent("loki#1")}/rotate`, { method: "POST" })).json.token;
+    await restartServer();
+    a.token = tokens["loki#1"];
+    await a.init();
+    await m.init();
+    check("acked and revoked messages stay gone after another restart", (await a.call("poll_inbox", {})).data.messages.length === 0);
   }
 
   section("removing someone from the allowlist");
@@ -519,12 +625,15 @@ async function scenarios(github) {
     const mm = new Mcp(tokens["mei#1"]);
     check("mei is connected before removal", (await mm.init()).status === 200);
     const pending = mm.call("poll_inbox", { wait_seconds: 15 });
+    const tab = new Watch(mei);
+    check("mei's tab receives pushes before removal", !!(await tab.until(() => true)));
     await sleep(400);
     const t0 = Date.now();
     const rm = await admin.api(`/api/admin/allowlist?email=${encodeURIComponent("mei@example.test")}`, { method: "DELETE" });
     check("admin removes mei", rm.status === 200 && rm.json.revoked_agents.includes("mei#1"), rm.json);
     const res = await pending;
     check("her live session is cut at once", res.isError && Date.now() - t0 < 4000, res);
+    check("her open tab is cut off", (await tab.closed()) === 4401, tab.code);
     check("her token is rejected", (await mm.call("list_agents")).unauthorized === true);
     check("her web session stops working", (await mei.api("/api/me")).status === 401);
     check("she cannot sign in again", (await new Web().devLogin("mei@example.test")) === "/?login=not_invited");

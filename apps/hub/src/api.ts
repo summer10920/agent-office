@@ -65,6 +65,13 @@ export async function handleApi(request: Request, env: Env, url: URL, bearerAgen
 
   if (!user) return err(401, "unauthorized", "please sign in");
 
+  if (path === "/api/state/ws" && method === "GET") {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return err(426, "upgrade_required", "expected a WebSocket upgrade");
+    // WebSockets are not covered by CORS, so another site could otherwise open one with the user's cookie.
+    if (request.headers.get("origin") !== url.origin) return err(403, "forbidden", "cross-origin WebSocket");
+    return office.fetch(`https://office/watch?user=${encodeURIComponent(user.id)}`, { headers: { upgrade: "websocket" } });
+  }
+
   if (path === "/api/me" && method === "GET") {
     const me = await office.me(user.id);
     return me ? json({ ...me, needs_onboarding: !me.user.user_name }) : err(401, "unauthorized");

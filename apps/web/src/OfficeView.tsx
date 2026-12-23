@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Snapshot } from "@agent-office/shared";
-import { api, errMsg } from "./api";
+import { errMsg } from "./api";
+import { watchState } from "./watch";
 import { useApp } from "./ctx";
 import { COLOR_HEX } from "@agent-office/shared";
 import { Office2D } from "./office2d/engine";
@@ -95,35 +96,12 @@ export function OfficeView({ onLogout }: { onLogout: () => void }) {
     applyHotspots(engineRef.current, user.is_admin, snap?.skills.filter((s) => !s.reviewed).length ?? 0);
   }, [user.is_admin, snap?.skills]);
 
-  // Polling.
-  useEffect(() => {
-    let stopped = false;
-    let inflight = false;
-    const tick = async () => {
-      if (document.hidden || inflight) return;
-      inflight = true;
-      try {
-        const s = await api<Snapshot>("/api/state");
-        if (stopped) return;
-        snapRef.current = s;
-        setSnap(s);
-        engineRef.current?.update(s);
-      } catch (e) {
-        if (!stopped) toast(errMsg(e));
-      } finally {
-        inflight = false;
-      }
-    };
-    void tick();
-    const iv = setInterval(tick, 2000);
-    const onVis = () => { if (!document.hidden) void tick(); };
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      stopped = true;
-      clearInterval(iv);
-      document.removeEventListener("visibilitychange", onVis);
-    };
-  }, [toast]);
+  // Live state: pushed over a WebSocket, polled while that is down.
+  useEffect(() => watchState((s) => {
+    snapRef.current = s;
+    setSnap(s);
+    engineRef.current?.update(s);
+  }, (e) => toast(errMsg(e))), [toast]);
 
   // Escape closes the character card when no window is open.
   useEffect(() => {

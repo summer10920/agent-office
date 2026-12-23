@@ -24,6 +24,17 @@ export const PRESENCE = {
   sleepingMs: 30 * 60_000,
 } as const;
 
+/** Pushing the office state to browsers over WebSockets. */
+export const WATCH = {
+  /** How often the office looks for changes while someone is watching. */
+  tickMs: 1000,
+  /** Push at least this often, so "last seen" stays current and clients can tell the connection is alive. */
+  refreshMs: 10_000,
+  /** Close after this long; the browser reconnects and its session cookie is checked again. */
+  maxAgeMs: 30 * 60_000,
+  maxPerUser: 8,
+} as const;
+
 const AGENT_ID = /^([a-z0-9][a-z0-9-]{1,19})#([1-7])$/;
 
 export function parseAgentId(id: string): { user: string; n: number } | null {

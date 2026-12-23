@@ -1,29 +1,17 @@
 import { DurableObject } from "cloudflare:workers";
-import { LIMITS, PRESENCE, colorOf } from "./config";
+import { LIMITS, PRESENCE, WATCH, colorOf } from "./config";
 import { GitHubStore } from "./github";
+import { InboxStore, type Msg } from "./inbox";
 import { Registry, RegistryError } from "./registry";
 import { DevSkillStore, SkillError, SkillService } from "./skills";
 import type { SkillStore } from "./skills";
 import type { AgentRow, AuthResult, Env, SessionUser, Status, ToolOutcome, TouchKind, TouchResult, UserRow } from "./types";
 
 // The single "office". Identity data (users, agents, tokens, allowlist, audit, skill index)
-// lives in the object's SQLite database. Presence and unread messages live in memory on
-// purpose: a restart drops sessions and unread messages, clients re-initialize.
+// and unread messages live in the object's SQLite database (messages also in memory, see
+// inbox.ts). Presence lives only in memory: a restart drops sessions, clients re-initialize.
 
 export type Res<T> = { ok: true; data: T } | { ok: false; error: string; message: string };
-
-interface Msg {
-  id: string;
-  from: string;
-  to: string;
-  thread_id: string;
-  reply_to: string | null;
-  body: string;
-  sent_at: number;
-  expires_at: number;
-  processing_until: number;
-  deliveries: number;
-}
 
 interface Live {
   id: string;
@@ -35,6 +23,13 @@ interface Live {
   lastPoll: number;
   inbox: Msg[];
   waiters: Set<() => void>;
+}
+
+/** A browser watching the office over a WebSocket. */
+interface Watcher {
+  ws: WebSocket;
+  userId: string;
+  since: number;
 }
 
 interface OfficeEvent {
@@ -57,10 +52,17 @@ const WELCOME =
 export class Office extends DurableObject<Env> {
   private registry: Registry;
   private skills: SkillService;
+  private inboxes: InboxStore;
   private live = new Map<string, Live>();
   /** Recent facts for the 2D view. Never contains message content. */
   private events: OfficeEvent[] = [];
   private rates = new Map<string, number[]>();
+  private watchers = new Set<Watcher>();
+  private watchTimer: ReturnType<typeof setInterval> | null = null;
+  /** Set when stored data shown in the snapshot may have changed; presence changes are found by `liveKey`. */
+  private dirty = false;
+  private lastKey = "";
+  private lastPush = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -71,13 +73,17 @@ export class Office extends DurableObject<Env> {
         ? new GitHubStore({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPO, apiBase: env.GITHUB_API_BASE })
         : new DevSkillStore(sql);
     this.skills = new SkillService(sql, store, (actor, type, detail) => this.registry.audit(actor, type, detail));
+    this.inboxes = new InboxStore(sql);
+    for (const m of this.inboxes.load(Date.now())) this.liveOf(m.to).inbox.push(m);
   }
 
   // ---------- helpers ----------
 
   private async guard<T>(fn: () => T | Promise<T>): Promise<Res<T>> {
     try {
-      return { ok: true, data: await fn() };
+      const data = await fn();
+      this.dirty = true;
+      return { ok: true, data };
     } catch (e) {
       if (e instanceof RegistryError || e instanceof SkillError) return { ok: false, error: e.code, message: e.message };
       const message = e instanceof Error ? e.message : String(e);
@@ -146,12 +152,27 @@ export class Office extends DurableObject<Env> {
     if (this.events.length > 60) this.events.shift();
   }
 
+  /** Drops the messages `pred` rejects, in memory and in SQLite. */
+  private keep(a: Live, pred: (m: Msg) => boolean): void {
+    const kept: Msg[] = [];
+    for (const m of a.inbox) {
+      if (pred(m)) kept.push(m);
+      else this.inboxes.remove(m);
+    }
+    a.inbox = kept;
+  }
+
+  /** Expired messages must not count as unread or fill up the inbox of someone who is offline. */
+  private dropExpired(now: number): void {
+    for (const a of this.live.values()) if (a.inbox.some((m) => m.expires_at <= now)) this.keep(a, (m) => m.expires_at > now);
+  }
+
   /** Cuts a connection immediately: drops the session and unread messages, wakes pending polls. */
   private kick(agentId: string): void {
     const a = this.live.get(agentId);
     if (!a) return;
     a.sessionId = null;
-    a.inbox = [];
+    this.keep(a, () => false);
     this.wake(a);
     this.live.delete(agentId);
   }
@@ -177,6 +198,7 @@ export class Office extends DurableObject<Env> {
     const u = this.registry.userById(userId);
     if (!u) return null;
     const now = Date.now();
+    this.dropExpired(now);
     const agents = this.registry.agentsOfUser(userId).map((a) => ({
       id: a.id,
       n: a.n,
@@ -454,7 +476,10 @@ export class Office extends DurableObject<Env> {
 
   private toolRegister(agentId: string, args: Record<string, unknown>): ToolOutcome {
     const about = this.cleanAbout(args["about"]);
-    if (about !== null) this.registry.setAbout(agentId, about);
+    if (about !== null) {
+      this.registry.setAbout(agentId, about);
+      this.dirty = true;
+    }
     const a = this.registry.agentById(agentId)!;
     return {
       data: {
@@ -470,6 +495,7 @@ export class Office extends DurableObject<Env> {
     const about = this.cleanAbout(args["about"]);
     if (about === null) return { data: { error: "invalid_about", hint: "about must be a string" }, isError: true };
     this.registry.setAbout(agentId, about);
+    this.dirty = true;
     return { data: { ok: true, about, updated_at: new Date().toISOString() } };
   }
 
@@ -545,6 +571,7 @@ export class Office extends DurableObject<Env> {
     }
     if (targetId === from) return { data: { error: "cannot_message_self" }, isError: true };
 
+    this.dropExpired(now);
     const target = this.liveOf(targetId);
     if (target.inbox.length >= LIMITS.maxUnread) return { data: { status: "rejected_full", to: targetId }, isError: true };
 
@@ -563,6 +590,7 @@ export class Office extends DurableObject<Env> {
       processing_until: 0,
       deliveries: 0,
     };
+    this.inboxes.add(msg);
     target.inbox.push(msg);
     this.wake(target);
     this.pushEvent({ kind: "msg", from, to: targetId, at: now });
@@ -582,7 +610,7 @@ export class Office extends DurableObject<Env> {
   }
 
   private collect(a: Live, now: number): Msg[] {
-    a.inbox = a.inbox.filter((m) => m.expires_at > now);
+    this.dropExpired(now);
     return a.inbox.filter((m) => m.processing_until <= now);
   }
 
@@ -612,6 +640,7 @@ export class Office extends DurableObject<Env> {
           const redelivered = m.deliveries > 0;
           m.deliveries += 1;
           m.processing_until = now + visibility;
+          this.inboxes.delivered(m);
           return {
             id: m.id,
             from: m.from,
@@ -648,14 +677,85 @@ export class Office extends DurableObject<Env> {
     const a = this.liveOf(agentId);
     const before = a.inbox.length;
     const set = new Set(ids);
-    a.inbox = a.inbox.filter((m) => !set.has(m.id));
+    this.keep(a, (m) => !set.has(m.id));
     return { data: { acked: before - a.inbox.length, remaining: a.inbox.length } };
   }
 
-  // ---------- 2D view ----------
+  // ---------- 2D view: live updates ----------
+
+  /** Only reachable through the Worker, which has already checked the session cookie and the Origin. */
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const userId = url.searchParams.get("user");
+    if (url.pathname !== "/watch" || !userId) return new Response("Not found", { status: 404 });
+    const { 0: client, 1: server } = new WebSocketPair();
+    // Not the hibernation API: hibernating would discard presence, which only lives in memory.
+    server.accept();
+    const w: Watcher = { ws: server, userId, since: Date.now() };
+    const drop = () => this.dropWatcher(w);
+    server.addEventListener("close", drop);
+    server.addEventListener("error", drop);
+    const own = [...this.watchers].filter((x) => x.userId === userId);
+    if (own.length >= WATCH.maxPerUser) this.dropWatcher(own[0]!, 4408, "too many tabs");
+    this.watchers.add(w);
+    this.watchTimer ??= setInterval(() => void this.watchTick(), WATCH.tickMs);
+    this.sendTo(w, JSON.stringify(await this.snapshot()));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private dropWatcher(w: Watcher, code = 1000, reason = ""): void {
+    this.watchers.delete(w);
+    try {
+      w.ws.close(code, reason);
+    } catch {
+      /* already closed */
+    }
+    if (this.watchers.size === 0 && this.watchTimer) {
+      clearInterval(this.watchTimer);
+      this.watchTimer = null;
+    }
+  }
+
+  private sendTo(w: Watcher, text: string): void {
+    try {
+      w.ws.send(text);
+    } catch {
+      this.dropWatcher(w);
+    }
+  }
+
+  /** Everything in the snapshot that comes from memory, without touching SQLite. */
+  private liveKey(now: number): string {
+    const parts: string[] = [];
+    for (const a of this.live.values()) parts.push(`${a.id}|${this.statusOf(a, now)}|${a.inbox.length}|${a.sessionId ?? ""}`);
+    const e = this.events.at(-1);
+    return `${parts.join()};${e ? `${e.kind}|${e.from}|${e.to}|${e.at}` : ""}`;
+  }
+
+  private async watchTick(): Promise<void> {
+    const now = Date.now();
+    this.dropExpired(now);
+    // Reconnecting makes the browser present its session cookie again.
+    for (const w of [...this.watchers]) if (now - w.since > WATCH.maxAgeMs) this.dropWatcher(w, 4000, "reconnect");
+    const key = this.liveKey(now);
+    if (!this.dirty && key === this.lastKey && now - this.lastPush < WATCH.refreshMs) return;
+    this.dirty = false;
+    this.lastKey = key;
+    this.lastPush = now;
+    for (const w of [...this.watchers]) {
+      const u = this.registry.userById(w.userId);
+      if (!u || u.disabled) this.dropWatcher(w, 4401, "signed out");
+    }
+    if (this.watchers.size === 0) return;
+    const text = JSON.stringify(await this.snapshot());
+    for (const w of [...this.watchers]) this.sendTo(w, text);
+  }
+
+  // ---------- 2D view: snapshot ----------
 
   async snapshot() {
     const now = Date.now();
+    this.dropExpired(now);
     const events = this.events.filter((e) => now - e.at < 15_000).map((e) => ({ kind: e.kind, from: e.from, to: e.to, ago_ms: now - e.at }));
     const users = new Map(this.registry.listUsers().map((u) => [u.id, u]));
     const counts = this.skills.countsByUser();
